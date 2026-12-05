@@ -11,7 +11,7 @@
   <div id="hud"></div>
   <div id="game"></div>
   <div id="message"></div>
-  <div id="help">Move: arrows / numpad / WASD / click &middot; Attack F &middot; Dodge Q &middot; Wait . &middot; Use (stairs, towns, beds, chests) E &middot; Leave town X &middot; Borders B &middot; Zoom + / - / wheel &middot; Bag I &middot; Menu Esc</div>
+  <div id="help">Move: arrows / numpad / WASD / click &middot; Attack F &middot; Dodge Q &middot; Wait . &middot; Use (stairs, towns, beds, chests) E &middot; Leave town X &middot; Borders B &middot; People P &middot; Talk to companion T &middot; Quests J &middot; Zoom + / - / wheel &middot; Bag I &middot; Menu Esc</div>
 
   <!-- Bag and chest windows -->
   <div id="windows">
@@ -37,6 +37,13 @@
       <div id="equip-grid"></div>
       <footer><span class="hint">Drag weapons and armour here, or double-click them</span></footer>
     </section>
+    <section id="companion" class="window" hidden>
+      <header><span id="comp-title">Companion</span><button id="comp-close" title="Close (Esc)">&times;</button></header>
+      <div id="comp-sheet" class="sheet-line"></div>
+      <div id="comp-equip" class="equip-row"></div>
+      <div id="comp-grid" class="grid"></div>
+      <footer><span class="hint">Drag gear from your bag onto their slots, or items into their bag</span></footer>
+    </section>
     <section id="inventory" class="window" hidden>
       <header><span>Bag</span><button id="inv-close" title="Close (I)">&times;</button></header>
       <div id="inv-grid" class="grid"></div>
@@ -44,15 +51,23 @@
     </section>
   </div>
   <div id="factions" hidden></div>
+  <div id="people" hidden></div>
   <div id="tooltip" hidden></div>
+  <div id="dialogue" hidden></div>
   <div id="banner" hidden><h2></h2><p></p></div>
 
   <!-- Main menu -->
   <div id="menu">
     <div class="menu-box">
       <div class="menu-glyph">@</div>
-      <h1>Ananas aus Caracas</h1>
+      <h1 id="menu-title">Ananas aus Caracas</h1>
       <p class="tagline">A tiny roguelike built with rot.js</p>
+      <div id="menu-tabs" hidden><button id="tab-game" class="tab active">Game</button><button id="tab-options" class="tab">Options</button></div>
+      <div id="menu-options" hidden>
+        <label class="opt"><input type="checkbox" id="opt-dev"> Dev mode</label>
+        <p class="opt-note">Perfect vision, infinite HP and gold, no hunger or fatigue. Townsfolk get an orange dialogue line to set their opinion of you to -100, 0 or 100, and anyone will join you for free.</p>
+      </div>
+      <div id="menu-main">
       <button id="menu-resume" hidden>Resume</button>
       <button id="menu-new">Enter the world</button>
       <button id="menu-controls">Controls</button>
@@ -63,14 +78,22 @@
         <p>When an orc raises its axe, its target square turns red: step off it or dodge.</p>
         <p><kbd>+</kbd> <kbd>-</kbd> or the mouse wheel zoom the map. <kbd>X</kbd> (or walking off the edge) leaves a town.</p>
         <p>Double-click food or drink in your bag to eat it, the camping kit to sleep 8 hours. Tavern beds cost 1 gold (<kbd>E</kbd> on a bed).</p>
-        <p>Walk into a shopkeeper (pink @) to trade, or a villager to chat.</p>
-        <p>On the world map, <kbd>B</kbd> shows the three kingdoms' borders and their treasuries. Roads (&middot;) are twice as quick. Walk into a caravan (C) to trade grain, stone, metal and luxury goods; the general store in every town trades them too, at prices that follow supply and demand.</p>
+        <p>Walk into a shopkeeper (pink @) to trade, or a villager to chat. Chatting and trading change what people think of you.</p>
+        <p>Walking into a townsperson opens a chat: pick a compliment, small talk, an insult or a flirt (once a day each), ask about their town, family, friends and enemies, or ask them to come with you. Friends join for 50 gold, your partner for free; merchants who are your friends give 10% off.</p>
+        <p><kbd>T</kbd> talks to your nearest companion: their gear, how they fight (stay close, roam nearby, clear the level), healing, sending them home. Walk into a companion to swap places. A downed companion flashes red: give them a potion or bandage them.</p>
+        <p>Shopkeepers and some townsfolk have jobs: ask &ldquo;Any work for me?&rdquo;. Find things around town or in a dungeon, take stolen things back from monsters (they show in magenta), rescue captives (they join you), deliver letters. <kbd>J</kbd> shows your quests. Monsters carry loot: it drops where they die.</p>
+        <p>Monsters go for whoever has hurt them most and looks most dangerous (armour, weapon), the closer the likelier. Companions go first for the monsters after you. &ldquo;Stay behind me&rdquo; keeps a companion near you and out of the enemy's reach.</p>
+        <p>On the world map you see about 12 squares (18 from a hill); hills half block the view, mountains block it. Esc &gt; Options has dev mode.</p>
+        <p>The land changes with the climate: jungle, savannah and deserts near the equator (the middle of the map), grassland, steppe, wetlands and farmland further out, taiga, tundra and glaciers toward the top and bottom. The world is two continents; the sea can't be crossed yet. Each step takes as long as the land it enters; towns look like their land.</p>
+        <p><kbd>P</kbd> in a town shows its people: families, couples, friendships, rivalries, and what each person thinks of you. Townsfolk meet, make friends and rivals, court, marry, have children, grow old and die.</p>
+        <p>Rivers (&asymp;) and streams (~) can be waded (45 and 25 minutes a step); bridges (=) carry the roads over them. On the world map, <kbd>B</kbd> shows the three kingdoms' borders and their treasuries. Roads (&middot;) are twice as quick. Walk into a caravan (C) to trade grain, stone, metal and luxury goods; the general store in every town trades them too, at prices that follow supply and demand.</p>
         <p><kbd>E</kbd> / <kbd>Enter</kbd> use: enter the dungeon, climb the stairs, open a chest</p>
         <p><kbd>I</kbd> open or close your bag</p>
         <p>Drag items from a chest into your bag. Shift-click moves a whole stack.</p>
         <p><kbd>Esc</kbd> close windows / menu</p>
       </div>
       <button id="menu-quit">Quit</button>
+      </div>
     </div>
   </div>
 
@@ -85,6 +108,7 @@
   <script src="src/systems/Clock.js"></script>
   <script src="src/game/Shops.js"></script>
   <script src="src/game/Tiles.js"></script>
+  <script src="src/game/Biomes.js"></script>
   <script src="src/game/Overworld.js"></script>
   <script src="src/game/Map.js"></script>
   <script src="src/game/Entity.js"></script>
@@ -93,6 +117,11 @@
   <script src="src/systems/AI.js"></script>
   <script src="src/systems/NPC.js"></script>
   <script src="src/systems/Economy.js"></script>
+  <script src="src/systems/Social.js"></script>
+  <script src="src/systems/Companion.js"></script>
+  <script src="src/systems/Adventurer.js"></script>
+  <script src="src/systems/Quests.js"></script>
+  <script src="src/ui/Dialogue.js"></script>
   <script src="src/game/Town.js"></script>
   <script src="src/game/Game.js"></script>
   <script src="src/main.js"></script>

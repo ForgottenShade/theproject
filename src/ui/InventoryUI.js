@@ -11,6 +11,7 @@ var InventoryUI = {
   open: false,  // is the bag window showing?
   chest: null,  // the chest being looted, if any
   shop: null,   // the shop you're trading with, if any (src/game/Shops.js)
+  companion: null, // the companion whose gear window is open, if any (src/systems/Companion.js)
 
   init: function () {
     var self = this;
@@ -18,12 +19,13 @@ var InventoryUI = {
     document.getElementById("chest-close").addEventListener("click", function () { self.closeChest(); });
     document.getElementById("inv-close").addEventListener("click", function () { self.toggle(false); });
     document.getElementById("shop-close").addEventListener("click", function () { self.closeShop(); });
+    document.getElementById("comp-close").addEventListener("click", function () { self.closeCompanion(); });
     this.tooltip = document.getElementById("tooltip");
   },
 
   toggle: function (show) {
     this.open = (show === undefined) ? !this.open : show;
-    if (!this.open) { this.closeChest(); this.closeShop(); }
+    if (!this.open) { this.closeChest(); this.closeShop(); this.companion = null; }
     this.refresh();
   },
 
@@ -37,9 +39,23 @@ var InventoryUI = {
   openShop: function (shop) {
     this.shop = shop;
     Shops.refreshMarket(shop);
+    Shops.applyDiscount(shop);
     this.open = true;
     UI.show(shop.keeper.name + " at the " + shop.name + ": \u201cHave a look.\u201d Double-click to buy; drag or shift-click your things here to sell." +
       (shop.market ? " Trade goods go at today's " + shop.market.prices.name + " price, one at a time." : ""));
+    this.refresh();
+  },
+
+  // A companion's gear: their sheet, equipment slots and bag, next to your bag.
+  openCompanion: function (p) {
+    this.companion = p;
+    this.open = true;
+    UI.show(p.first + "'s gear: drag weapons and armour from your bag onto their slots, or things into their bag (healing potions: they drink one at 30% HP).");
+    this.refresh();
+  },
+  closeCompanion: function () {
+    if (!this.companion) { return; }
+    this.companion = null;
     this.refresh();
   },
 
@@ -75,7 +91,7 @@ var InventoryUI = {
   },
 
   _containers: function () {
-    return { inv: Game.player && Game.player.inventory, chest: this.chest, shop: this.shop && this.shop.stock };
+    return { inv: Game.player && Game.player.inventory, chest: this.chest, shop: this.shop && this.shop.stock, comp: this.companion && this.companion.inventory };
   },
 
   refresh: function () {
@@ -88,7 +104,7 @@ var InventoryUI = {
     var shopWin = document.getElementById("shop");
     shopWin.hidden = !this.shop;
     if (this.shop) {
-      document.getElementById("shop-title").textContent = this.shop.name + " \u00b7 " + this.shop.keeper.name;
+      document.getElementById("shop-title").textContent = this.shop.name + " \u00b7 " + this.shop.keeper.name + (this.shop.discount ? " \u00b7 friend's price, " + Math.round(this.shop.discount * 100) + "% off" : "");
       document.getElementById("shop-gold").textContent = "Your gold: " + Game.player.inventory.count("gold");
       this._renderGrid(document.getElementById("shop-grid"), this.shop.stock, "shop");
     }
@@ -96,6 +112,9 @@ var InventoryUI = {
     document.getElementById("windows").classList.toggle("modal", !!(this.chest || this.shop));
     if (Game.player) { this._renderGrid(document.getElementById("inv-grid"), Game.player.inventory, "inv"); }
     if (this.chest) { this._renderGrid(document.getElementById("chest-grid"), this.chest, "chest"); }
+    var compWin = document.getElementById("companion");
+    compWin.hidden = !this.companion || invWin.hidden;
+    if (!compWin.hidden) { this._renderCompanion(); }
     this.hideTooltip();
   },
 
@@ -156,6 +175,11 @@ var InventoryUI = {
           if (name === "inv") { Game.player.unequip(src[1], index); }
           return;
         }
+        if (src[0] === "cequip") {
+          var cc = self._containers()[name];
+          if (cc && (name === "inv" || name === "comp")) { Companion.unequip(self.companion, src[1], cc, index); self.refresh(); }
+          return;
+        }
         self.move(src[0], parseInt(src[1]), name, index);
       });
       gridEl.appendChild(slot);
@@ -187,6 +211,7 @@ var InventoryUI = {
     }
     var c = this._containers();
     var dstName = srcName === "inv" ? "chest" : "inv";
+    if (srcName === "comp") { dstName = "inv"; }
     if (!c[dstName]) { // no chest open: use the item instead (equip it, or drink it)
       if (srcName === "inv") { this.useItem(srcIndex); }
       return;
@@ -289,6 +314,56 @@ var InventoryUI = {
       wrap.append(label, slot);
       grid.appendChild(wrap);
     });
+  },
+
+  // The companion window: their stats, four equipment slots and their bag.
+  _renderCompanion: function () {
+    var self = this, p = this.companion, st = p.stats;
+    document.getElementById("comp-title").textContent = p.name + (p.downed ? " (downed)" : "");
+    var atk = Companion.attackOf(p);
+    document.getElementById("comp-sheet").textContent = "HP " + st.hp + "/" + st.maxHp + " \u00b7 AC " + p.getAC() + " \u00b7 " + atk.name + " " + Combat.signed(atk.bonus) + ", " + atk.dice +
+      " \u00b7 " + Combat.ABILITIES.map(function (k) { return k.toUpperCase() + " " + st.abilities[k]; }).join(" ");
+    var grid = document.getElementById("comp-equip");
+    grid.innerHTML = "";
+    var hints = { weapon: ")", armor: "[", shield: "]", cloak: "(" };
+    Combat.SLOTS.forEach(function (slotName) {
+      var wrap = document.createElement("div");
+      wrap.className = "equip";
+      var label = document.createElement("label");
+      label.textContent = Combat.SLOT_NAMES[slotName];
+      var slot = document.createElement("div");
+      slot.className = "slot";
+      slot.dataset.container = "cequip";
+      slot.dataset.slot = slotName;
+      var id = p.equipment[slotName];
+      if (id) {
+        var item = Items.get(id);
+        slot.classList.add("filled", "rarity-" + item.rarity);
+        slot.draggable = true;
+        var glyph = document.createElement("span");
+        glyph.className = "glyph"; glyph.textContent = item.glyph; glyph.style.color = item.color;
+        slot.appendChild(glyph);
+        slot.addEventListener("dragstart", function (e) { e.dataTransfer.setData("text/plain", "cequip:" + slotName); self.hideTooltip(); });
+        slot.addEventListener("mousemove", function (e) { self.showTooltip({ id: id, qty: 1 }, e); });
+        slot.addEventListener("mouseleave", function () { self.hideTooltip(); });
+        slot.addEventListener("dblclick", function () { Companion.unequip(p, slotName, Game.player.inventory); self.refresh(); });
+      } else {
+        slot.classList.add("empty-slot");
+        slot.dataset.hint = hints[slotName];
+      }
+      slot.addEventListener("dragover", function (e) { e.preventDefault(); slot.classList.add("over"); });
+      slot.addEventListener("dragleave", function () { slot.classList.remove("over"); });
+      slot.addEventListener("drop", function (e) {
+        e.preventDefault();
+        var src = e.dataTransfer.getData("text/plain").split(":");
+        var from = self._containers()[src[0]];
+        if (from && (src[0] === "inv" || src[0] === "comp")) { Companion.equip(p, from, parseInt(src[1]), slotName); }
+        self.refresh();
+      });
+      wrap.append(label, slot);
+      grid.appendChild(wrap);
+    });
+    this._renderGrid(document.getElementById("comp-grid"), p.inventory, "comp");
   },
 
   showTooltip: function (stack, e) {

@@ -26,6 +26,52 @@ var Sight = {
     return !!seen[tx + "," + ty];
   },
 
+  // On the world map: a small radius, and hills and mountains get in the way. Each square between
+  // you and a cell adds its occlusion (hill 0.5, mountain 1); the cell is seen while
+  // the total stays below 1. So one hill doesn't hide what's behind it, two do, and a mountain does.
+  // The hills and mountains themselves are seen. Standing on a hill you see further (WORLD_HILL).
+  WORLD_RADIUS: 12, // squares (the world map is 320 x 100)
+  WORLD_HILL: 18,
+  // Occlusion per square comes from the kind of land (Biomes.LAND block): hills 0.5, mountains 1,
+  // jungle and taiga forest 0.25.
+
+  world: function (level, x, y) {
+    var here = level.cells[x + "," + y];
+    var r = here && Tiles[here.type] && Tiles[here.type].elev === "hill" ? this.WORLD_HILL : this.WORLD_RADIUS;
+    var visible = {};
+    for (var dy = -r; dy <= r; dy++) {
+      for (var dx = -r; dx <= r; dx++) {
+        if (dx * dx + dy * dy > r * r + r) { continue; }
+        var tx = x + dx, ty = y + dy;
+        if (!level.cells[tx + "," + ty]) { continue; }
+        if (this._worldRay(level, x, y, tx, ty) < 1) { visible[tx + "," + ty] = true; }
+      }
+    }
+    return visible;
+  },
+
+  // Occlusion along the line from (x0, y0) to (x1, y1), not counting either end.
+  _worldRay: function (level, x0, y0, x1, y1) {
+    var n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)), sum = 0;
+    for (var i = 1; i < n; i++) {
+      var cx = Math.round(x0 + (x1 - x0) * i / n), cy = Math.round(y0 + (y1 - y0) * i / n);
+      var c = level.cells[cx + "," + cy];
+      sum += (c && Tiles[c.type] && Tiles[c.type].block) || 0;
+      if (sum >= 1) { return sum; }
+    }
+    return sum;
+  },
+
+  // What the player sees on `level` from (x, y): the world map has its own rule; dev mode sees everything.
+  forPlayer: function (level, x, y) {
+    if (typeof Dev !== "undefined" && Dev.on) {
+      var all = {};
+      for (var k in level.cells) { all[k] = true; }
+      return all;
+    }
+    return level === Game.overworld ? this.world(level, x, y) : this.compute(level, x, y);
+  },
+
   // How a remembered cell is drawn: same character, colours faded towards dark blue-grey.
   dim: function (look) {
     var fog = [10, 12, 22];

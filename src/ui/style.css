@@ -67,9 +67,9 @@ button { font: inherit; cursor: pointer; }
 .menu-glyph { font-size: 64px; color: #ff0; line-height: 1; text-shadow: 0 0 20px rgba(255,255,0,0.4); }
 .menu-box h1 { margin: 0; font-size: 34px; color: #ffe14a; letter-spacing: 0.05em; }
 .tagline { margin: 0 0 14px; color: #8a9a7a; }
-.menu-box > button { width: 240px; padding: 10px; background: #1c1810; color: #f0e0c0; border: 1px solid #6a5233; border-radius: 6px; font-size: 16px; }
-.menu-box > button:hover, .menu-box > button:focus { background: #3a2c1c; border-color: #ffd24a; outline: none; }
-.menu-box > button[hidden] { display: none; }
+.menu-box > button, #menu-main > button { width: 240px; padding: 10px; background: #1c1810; color: #f0e0c0; border: 1px solid #6a5233; border-radius: 6px; font-size: 16px; }
+.menu-box > button:hover, .menu-box > button:focus, #menu-main > button:hover, #menu-main > button:focus { background: #3a2c1c; border-color: #ffd24a; outline: none; }
+.menu-box > button[hidden], #menu-main > button[hidden], #menu-main[hidden], #menu-options[hidden], #menu-tabs[hidden] { display: none; }
 #menu-help { max-width: 420px; color: #bbb; font-size: 13px; text-align: left; background: #0e0d0a; border: 1px solid #333; border-radius: 6px; padding: 6px 14px; }
 #menu-help[hidden] { display: none; }
 
@@ -104,3 +104,40 @@ button { font: inherit; cursor: pointer; }
 .faction-meta { color: #c8b48a; margin-bottom: 2px; }
 .faction-town { color: #ccc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .faction-news { color: #ffa020; white-space: pre-line; border-top: 1px solid #333; padding-top: 4px; }
+
+/* The people panel (P in a town) */
+#people { position: fixed; left: 8px; top: 40px; z-index: 5; width: 380px; max-height: calc(100vh - 60px); overflow-y: auto;
+  background: rgba(10, 8, 6, 0.9); border: 1px solid #333; border-radius: 6px; padding: 6px; font-size: 12px; pointer-events: auto; }
+#people[hidden] { display: none; }
+.household { border-left: 3px solid #6a5233; padding: 2px 6px; margin: 4px 0; }
+.household-name { color: #ffe0a0; font-weight: bold; }
+.person { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Dialogue window (talking to townsfolk and companions) */
+#dialogue { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 30; width: min(620px, 92vw);
+  background: #14100c; border: 1px solid #6a5233; border-radius: 6px; padding: 12px 14px; box-shadow: 0 8px 30px rgba(0,0,0,0.7); }
+#dialogue[hidden] { display: none; }
+.dlg-title { color: #ffe0a0; font-weight: bold; font-size: 15px; margin-bottom: 6px; }
+.dlg-text { color: #fff; font-size: 14px; margin-bottom: 6px; line-height: 1.35; white-space: pre-line; }
+.dlg-info { color: #9a8a6a; font-size: 12px; margin-bottom: 8px; }
+#dialogue button.choice { display: block; width: 100%; text-align: left; margin: 3px 0; padding: 5px 8px; background: #221a12; color: #eee;
+  border: 1px solid #3a2c1c; border-radius: 3px; }
+#dialogue button.choice:hover:not(:disabled) { background: #3a2c1c; border-color: #ffd24a; }
+#dialogue button.choice:disabled { color: #777; cursor: default; }
+/* Companion gear window */
+#companion .sheet-line { max-width: 260px; font-size: 12px; }
+.equip-row { display: flex; gap: 6px; margin: 6px 0; }
+#comp-sheet { padding: 8px 12px 0; }
+#companion .equip-row { padding: 0 12px; }
+
+/* Pause menu tabs and options */
+#menu-main { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+#menu-tabs { display: flex; gap: 4px; }
+#menu-tabs .tab { width: 118px; padding: 6px; background: #14110c; color: #b8a888; border: 1px solid #4a3a26; border-radius: 6px 6px 0 0; font-size: 14px; }
+#menu-tabs .tab.active { background: #3a2c1c; color: #ffe14a; border-color: #ffd24a; }
+#menu-options { width: 320px; text-align: left; display: flex; flex-direction: column; gap: 6px; }
+#menu-options .opt { font-size: 16px; color: #f0e0c0; cursor: pointer; }
+#menu-options .opt-note { margin: 0; font-size: 12px; color: #a89878; }
+/* Dev-mode dialogue lines */
+#dialogue button.choice.dev { color: #ff9a3a; border-color: #8a4a10; background: #2a1808; }
+#dialogue button.choice.dlg-quest { color: #ffd24a; }

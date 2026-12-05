@@ -4,6 +4,9 @@
 //   - Not seen you yet: it wanders between random spots on its level.
 //   - Sees you (within 8 cells, line of sight blocked by walls): it chases you with A*, diagonals allowed.
 //   - Loses sight of you: it goes to where it last saw you, then goes back to wandering.
+//   - Who it goes for (you or one of your companions) is decided by threat (Threat below): how much
+//     damage each of you has done to it, plus how dangerous your gear looks, minus how far away you are.
+//   - It carries loot (`loot`, a bag): what's in it drops where it dies. Some carry quest items.
 //   - Next to you: a normal attack. Monsters with a heavy attack (orcs, Pedro) sometimes wind up
 //     for a turn first (30%). The wind-up is telegraphed: a message, an orange glyph, and the target
 //     cell turns red. Step off that cell or press Q to dodge. If the heavy swing misses, the monster
@@ -20,15 +23,64 @@ var Monster = function (x, y, kind, level) {
   this.windup = null;     // { x, y }: where its heavy attack will land next turn
   this.offBalance = false;
   this.wanderGoal = null;
+  this.threat = new Map(); // being -> threat (see Threat)
+  this.target = null;
+  this.loot = Monster.rollLoot(this.stats, (level && level.depth) || 1);
 };
 Monster.prototype = Object.create(Entity.prototype);
 Monster.prototype.constructor = Monster;
 
 Monster.SIGHT = 8;
 Monster.HEAVY_CHANCE = 0.3;
+Monster.CARRIER_COLOR = "#ff60ff"; // carrying something a quest asks for
+
+// What a monster carries: maybe one of its usual drops, maybe something it found, maybe some gold.
+Monster.rollLoot = function (stats, depth) {
+  var bag = new Container("loot", 4, 2);
+  var drops = stats.drops || [];
+  if (stats.boss) { drops.forEach(function (id) { bag.add(id, 1); }); }
+  else if (drops.length && ROT.RNG.getUniform() < 0.35) { bag.add(drops[Math.floor(ROT.RNG.getUniform() * drops.length)], 1); }
+  if (!stats.boss && ROT.RNG.getUniform() < 0.2) { var it = Items.randomItem(depth); bag.add(it.id, Items.randomQty(it)); }
+  if (ROT.RNG.getUniform() < 0.6 || stats.boss) { bag.add("gold", Dice.roll("2d6").total * depth); }
+  return bag;
+};
 
 Monster.prototype.getColor = function () {
-  return this.windup ? "#ffa020" : this._color;
+  return this.windup ? "#ffa020" : this.carrying ? Monster.CARRIER_COLOR : this._color;
+};
+
+// ---- Threat ----
+// A monster's threat for each foe = damage that foe has done to it (fading 3% a turn)
+//   + what their gear looks like: armour above AC 10 counts 1.5 a point, plus their weapon's average damage.
+// It attacks the foe it can see with the most threat, less 3 per square of distance.
+// Companions use the same numbers the other way round to pick which monster to fight (Companion._targets).
+var Threat = {
+  DECAY: 0.97,
+  PER_SQUARE: 3,
+
+  add: function (monster, from, amount) { monster.threat.set(from, (monster.threat.get(from) || 0) + amount); },
+  of: function (monster, foe) { return monster.threat ? monster.threat.get(foe) || 0 : 0; },
+
+  avg: function (dice) {
+    var m = /(\d+)d(\d+)\s*([+-]\s*\d+)?/.exec(String(dice || ""));
+    if (!m) { return 0; }
+    return Number(m[1]) * (Number(m[2]) + 1) / 2 + (m[3] ? Number(m[3].replace(/\s/g, "")) : 0);
+  },
+
+  // How threatening someone's gear makes them look.
+  gear: function (b) {
+    var ac = b.getAC ? b.getAC() : 10;
+    var atk = b === Game.player || b.equipment ? Combat.playerAttack(b) : b.stats && b.stats.attack;
+    return Math.max(0, ac - 10) * 1.5 + (atk ? this.avg(atk.dice) : 0);
+  },
+
+  score: function (monster, foe) {
+    return this.of(monster, foe) + this.gear(foe) - this.PER_SQUARE * monster.distanceTo(foe);
+  },
+
+  decay: function (monster) {
+    monster.threat.forEach(function (v, k, map) { if (v * Threat.DECAY < 0.5) { map.delete(k); } else { map.set(k, v * Threat.DECAY); } });
+  }
 };
 
 Monster.prototype.canSee = function (being) {
@@ -44,15 +96,30 @@ Monster.prototype.act = function () {
 
   if (this.windup) { this._heavySwing(); return; }
 
+  // Its target: whoever of you and your companions (not downed ones) it can see has the most threat.
+  var self = this;
+  Threat.decay(this);
+  var foes = [p].concat(Companion.list.filter(function (c) { return c.level === self.level && !c.downed; }))
+    .filter(function (f) { return self.canSee(f); })
+    .map(function (f) { return { f: f, s: Threat.score(self, f) }; })
+    .sort(function (a, b) { return b.s - a.s; });
+  if (foes.length) {
+    p = foes[0].f;
+    if (this.target && this.target !== p && this.alerted && Game.canPlayerSee(this)) {
+      UI.log(name + " turns on " + (p === Game.player ? "you" : p.first) + "!", "warn");
+    }
+    this.target = p;
+  }
+
   if (this.canSee(p)) {
     if (!this.alerted) {
       this.alerted = true;
-      UI.log(Game.canPlayerSee(this) ? name + " spots you!" : "You hear something stir nearby.", "warn");
+      UI.log(Game.canPlayerSee(this) ? name + " spots " + (p === Game.player ? "you" : p.first) + "!" : "You hear something stir nearby.", "warn");
     }
     this.lastSeen = [p.getX(), p.getY()];
     if (this.distanceTo(p) <= 1) {
       if (this.stats.heavy && ROT.RNG.getUniform() < Monster.HEAVY_CHANCE) { this._startWindup(p); }
-      else { Combat.attack(this, p, this.stats.attack, { disadvantage: p.dodging }); }
+      else { Combat.attack(this, p, this.stats.attack, { disadvantage: !!p.dodging }); }
       return;
     }
     this._stepToward(p.getX(), p.getY());
@@ -87,7 +154,7 @@ Monster.prototype._stepToward = function (tx, ty) {
   path.shift(); // where it stands
   if (!path.length) { return false; }
   var next = path[0];
-  if (next[0] === Game.player.getX() && next[1] === Game.player.getY()) { return true; } // already next to you
+  if (next[0] === tx && next[1] === ty) { return true; } // already next to its target
   if (Game.beingAt(next[0], next[1], level)) { return true; } // someone in the way: wait
   this._moveTo(next[0], next[1]);
   return true;
@@ -106,19 +173,20 @@ Monster.prototype._wander = function () {
 // The tell: it lifts its weapon and picks the cell you're standing on.
 Monster.prototype._startWindup = function (p) {
   this.windup = { x: p.getX(), y: p.getY() };
-  UI.log(this.stats.name + " heaves the " + this.stats.attack.name + " high overhead! Step off the red square or press Q to dodge.", "warn");
+  UI.log(this.stats.name + " heaves the " + this.stats.attack.name + " high overhead" + (p === Game.player ? "! Step off the red square or press Q to dodge." : " at " + p.first + "!"), "warn");
 };
 
 // The heavy attack lands on the cell it picked last turn.
 Monster.prototype._heavySwing = function () {
   var w = this.windup;
-  var p = Game.player;
   this.windup = null;
   var hit = false;
-  if (p.getX() === w.x && p.getY() === w.y && this.distanceTo(p) <= 1) {
-    hit = Combat.attack(this, p, this.stats.heavy, { disadvantage: p.dodging }).hit;
+  // Whoever stands on the red square takes it: you, or a companion.
+  var p = Game.player.getX() === w.x && Game.player.getY() === w.y ? Game.player : Game.beingAt(w.x, w.y, this.level);
+  if (p && (p === Game.player || p.companion) && !p.downed && this.distanceTo(p) <= 1) {
+    hit = Combat.attack(this, p, this.stats.heavy, { disadvantage: !!p.dodging }).hit;
   } else {
-    UI.log(this.stats.name + "'s " + this.stats.attack.name + " smashes into the floor where you stood!", "hit");
+    UI.log(this.stats.name + "'s " + this.stats.attack.name + " smashes into the empty floor!", "hit");
   }
   if (!hit && this.isAlive()) {
     this.offBalance = true;

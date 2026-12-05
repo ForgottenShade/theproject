@@ -3,11 +3,13 @@
 // engine runs whichever level you're on. Every map is 160 x 50 cells. The camera shows a window
 // of it (zoom with + / - or the mouse wheel) that follows the player.
 var Game = {
-  WIDTH: 160,
+  WIDTH: 160,  // dungeon levels
   HEIGHT: 50,
+  WORLD: [320, 100], // the world map
+
   // Zoom levels: how many cells the camera shows. The first one is the whole map.
-  ZOOMS: [[160, 50], [128, 40], [96, 30], [80, 25], [64, 20], [48, 15], [32, 10]],
-  zoom: 3,
+  ZOOMS: [[320, 100], [160, 50], [128, 40], [96, 30], [80, 25], [64, 20], [48, 15], [32, 10]],
+  zoom: 4,
   display: null,
   engine: null,
   player: null,
@@ -113,6 +115,8 @@ var Game = {
   passTime: function (minutes, asleep) {
     Clock.advance(minutes, asleep);
     Economy.advance(minutes); // towns, caravans and tax collectors, once per game hour
+    Social.advance();         // townsfolk meet every hour; births and deaths at midnight
+    Adventurers.advance();    // travelling adventurers move between taverns
   },
 
   // ---- Worlds and levels ----
@@ -125,10 +129,22 @@ var Game = {
     this.pedro = null;
     this.running = true;
     Clock.reset();
+    Social.reset();
+    Companion.reset();
+    Quests.reset();
 
-    this.overworld = Overworld.generate(this.WIDTH, this.HEIGHT);
+    this.overworld = Overworld.generate(this.WORLD[0], this.WORLD[1]);
     Economy.init(this.overworld);
+    Adventurers.reset(this.overworld);
     this.overworld.scheduler = new ROT.Scheduler.Simple(); // just the player: caravans move with the clock
+    // Fog on the world map too (Sight.world). Everyone knows where the towns and the roads are.
+    var ow = this.overworld;
+    ow.fog = true;
+    ow.memory = {};
+    for (var ck in ow.cells) {
+      var c = ow.cells[ck], poi = ow.pois[ck];
+      if (c.road || (poi && poi.kind === "town")) { ow.memory[ck] = { ch: c.ch, fg: c.fg, bg: c.bg }; }
+    }
     this.player = new Player(this.overworld.start[0], this.overworld.start[1]);
     this.overworld.scheduler.add(this.player, true);
 
@@ -158,18 +174,21 @@ var Game = {
     var poi = this.poiAt(pos[0], pos[1]);
     if (!poi.level) {
       // A capital is twice the area of a town (sqrt 2 times as wide and as tall).
-      var W = poi.capital ? Math.round(this.WIDTH * Math.SQRT2) : this.WIDTH, H = poi.capital ? Math.round(this.HEIGHT * Math.SQRT2) : this.HEIGHT;
+      var W = Math.round(Town.SIZE[0] * (poi.capital ? Math.SQRT2 : 1)), H = Math.round(Town.SIZE[1] * (poi.capital ? Math.SQRT2 : 1));
       poi.level = Town.generate(W, H, poi.name, poi);
       poi.level.worldPos = pos;
       this._newScheduler(poi.level);
     }
     var town = poi.level;
     Town.syncGuards(town);
+    Adventurers.sync(town); // who's staying at the tavern today
     town.beings.forEach(function (b) { b.placeForTime(); });
     var fac = poi.faction !== undefined ? Economy.faction(poi.faction) : null;
     UI.show("You walk into " + poi.name + (fac ? (poi.capital ? ", capital of the " : ", a town of the ") + fac.name + " (pop. " + Economy.popText(poi) + ")" : "") +
       ". Shops: the tavern (beds, food), the blacksmith and the general store (it trades goods too)." +
-      (poi.capital ? " The castle is in the middle: " + fac.leader + " sits on the throne." : "") + " X or the map edge leaves.");
+      (poi.capital ? " The castle is in the middle: " + fac.leader + " sits on the throne." : "") +
+      " The land here: " + (Biomes.name(town.biome) || "grassland").toLowerCase() + (town.shore ? ", on the shore of " + (town.shore.kind === "lake" ? "a lake" : "the sea") : "") + "." +
+      (town.water === "river" ? " A river runs through town: cross it on a bridge (=)." : town.water === "stream" ? " A stream runs through town." : "") + " X or the map edge leaves.");
     this._switchTo(town, town.start);
   },
 
@@ -185,13 +204,34 @@ var Game = {
     var poi = this.poiAt(pos[0], pos[1]);
     if (!poi.levels) { poi.levels = []; poi.worldPos = pos; }
     UI.show("You enter " + poi.name + " (level 1 of " + GameMap.DEPTH + "). F attacks, Q dodges. Stairs > lead deeper, < back up." +
+      (poi.mapped ? " Your map shows the first " + poi.mapped + " levels." : "") +
       (poi.ananas ? " The ananas is somewhere at the bottom." : ""));
     var level = this._dungeonLevel(poi, 1);
     this._switchTo(level, level.start);
   },
 
+  // A bought map (src/systems/Adventurer.js): the first `levels` levels of a dungeon are made now if
+  // they haven't been, and their layout (floors, walls, doors, stairs; not chests) goes into the
+  // level's memory, drawn dimmed like anywhere you've been and left.
+  revealDungeon: function (poi, levels) {
+    if (!poi.levels) { poi.levels = []; poi.worldPos = poi.pos; }
+    for (var d = 1; d <= Math.min(levels, GameMap.DEPTH); d++) {
+      var level = this._dungeonLevel(poi, d);
+      for (var k in level.cells) {
+        if (level.memory[k]) { continue; }
+        var c = level.cells[k];
+        level.memory[k] = { ch: c.ch, fg: c.fg, bg: c.bg, indoor: c.indoor };
+      }
+    }
+    poi.mapped = Math.max(poi.mapped || 0, Math.min(levels, GameMap.DEPTH));
+    // The map shows where the dungeon is, too.
+    var ow = this.overworld, ek = poi.pos.join(","), ec = ow.cells[ek];
+    if (ow.memory && ec && !ow.memory[ek]) { ow.memory[ek] = { ch: ec.ch, fg: ec.fg, bg: ec.bg }; }
+  },
+
   // Level `depth` (1 = top) of a dungeon, made the first time it's visited.
   _dungeonLevel: function (poi, depth) {
+    if (!poi.levels) { poi.levels = []; poi.worldPos = poi.pos; }
     if (!poi.levels[depth - 1]) {
       var level = GameMap.generate(this.WIDTH, this.HEIGHT, {
         depth: depth, deepest: depth === GameMap.DEPTH, ananas: poi.ananas, dungeon: poi
@@ -199,6 +239,7 @@ var Game = {
       if (level.pedro) { this.pedro = level.pedro; }
       this._newScheduler(level);
       poi.levels[depth - 1] = level;
+      Quests.onLevel(poi, level); // quest items, thieves and captives waiting for this level
     }
     return poi.levels[depth - 1];
   },
@@ -248,27 +289,24 @@ var Game = {
     UI.banner(title || "Game over", sub || "");
   },
 
-  // A monster died: take it out of the turn order and leave its gear on the floor.
+  // A monster died: take it out of the turn order and leave what it carried on the floor
+  // (its `loot` bag: gear, gold, and any quest item it had).
   monsterDied: function (monster) {
     var level = monster.level;
     level.scheduler.remove(monster);
     var i = level.beings.indexOf(monster);
     if (i >= 0) { level.beings.splice(i, 1); }
     var key = monster.getX() + "," + monster.getY();
-    var drops = monster.stats.drops || [];
-    var loot = [];
-    if (monster.stats.boss) { loot = drops.slice(); }
-    else if (drops.length && ROT.RNG.getUniform() < 0.35) { loot.push(drops[Math.floor(ROT.RNG.getUniform() * drops.length)]); }
-    var gold = ROT.RNG.getUniform() < 0.6 || monster.stats.boss ? Dice.roll("2d6").total * (level.depth || 1) : 0;
-    if (!loot.length && !gold) { return; }
+    var loot = monster.loot ? monster.loot.slots.filter(Boolean) : [];
+    if (monster.carrying) { UI.log("It was carrying something: the " + Items.get(monster.carrying).name.toLowerCase() + "!", "hit"); }
+    if (!loot.length) { return; }
     var pile = level.chests[key];
     if (!pile) {
       pile = new Container(monster.stats.boss ? "Pedro's remains" : "Remains of a " + monster.stats.name.toLowerCase(), 4, 2);
       pile.glyph = "%";
       level.chests[key] = pile;
     }
-    loot.forEach(function (id) { pile.add(id, 1); });
-    if (gold) { pile.add("gold", gold); }
+    loot.forEach(function (s) { pile.add(s.id, s.qty); });
   },
 
   // Can the player see this being right now?
@@ -282,7 +320,7 @@ var Game = {
   // The nearest hostile the player can see, if any.
   enemyInSight: function () {
     if (!this.level || !this.level.beings) { return null; }
-    if (this.level.fog && !this.visible) { this.visible = Sight.compute(this.level, this.player.getX(), this.player.getY()); }
+    if (this.level.fog && !this.visible) { this.visible = Sight.forPlayer(this.level, this.player.getX(), this.player.getY()); }
     var p = this.player, best = null, bd = Infinity;
     this.level.beings.forEach(function (b) {
       if (!b.hostile || !b.isAlive() || !this.canPlayerSee(b)) { return; }
@@ -302,6 +340,7 @@ var Game = {
     this.player.stopTravel();
     this.player._x = pos[0];
     this.player._y = pos[1];
+    Companion.follow(level, pos); // companions come along (not shown on the world map)
     this.fit();
     this.engine = new ROT.Engine(level.scheduler);
     this.engine.start(); // the player acts first, which draws the screen
@@ -337,6 +376,7 @@ var Game = {
   // ---- Faction borders (B on the world map) ----
 
   showBorders: false,
+  showPeople: false, // the people panel in towns (P)
   _borderCache: {},
 
   toggleBorders: function (on) {
@@ -388,8 +428,10 @@ var Game = {
     var lightKey = light ? light.join(",") + "|" : "";
     if (Object.keys(this._lightCache).length > 20000) { this._lightCache = {}; }
 
+    if (typeof Dev !== "undefined") { Dev.tick(); }
+    for (var ck in level.chests) { if (level.chests[ck].questPile && level.chests[ck].isEmpty()) { delete level.chests[ck]; } } // picked-up quest items
     if (level.fog) {
-      this.visible = Sight.compute(level, p.getX(), p.getY());
+      this.visible = Sight.forPlayer(level, p.getX(), p.getY());
       for (var key in this.visible) {
         if (level.cells[key]) { level.memory[key] = this._look(key); }
       }
@@ -413,6 +455,7 @@ var Game = {
         if (level.fog) {
           if (!level.memory[k]) { continue; }
           look = this.visible[k] ? level.memory[k] : Sight.dim(level.memory[k]);
+          if (borders) { look = this._borderLook(level, x, y, look); }
         } else {
           if (!level.cells[k]) { continue; }
           look = this._look(k);

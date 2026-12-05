@@ -39,13 +39,15 @@ Player.prototype.act = function () {
   if (this.path) { this._continueTravel(); }
 };
 
-// Our action is done: time passes (30 minutes on the world map, 1 minute elsewhere), then
+// Our action is done: time passes (the land's minutes on the world map, 1 minute elsewhere), then
 // everyone else moves.
 Player.prototype._endTurn = function () {
   this._myTurn = false;
   window.removeEventListener("keydown", this);
   var cell = Game.cellAt(this._x, this._y);
-  Game.passTime(cell && cell.road && Game.level.roadMinutes ? Game.level.roadMinutes : (Game.level.minutesPerTurn || 1));
+  // Roads are quicker; wading a river or a stream on the world map is slower (cell.minutes).
+  var outdoors = Game.level === Game.overworld;
+  Game.passTime(cell && cell.road && Game.level.roadMinutes ? Game.level.roadMinutes : outdoors && cell && cell.minutes ? cell.minutes : (Game.level.minutesPerTurn || 1));
   if (!Game.running) { return; } // starved
   Game.engine.unlock();
 };
@@ -73,6 +75,7 @@ Player.ATTACK_KEYS = { f: true, F: true };
 Player.DODGE_KEYS = { q: true, Q: true };
 Player.WAIT_KEYS = { ".": true, "5": true, Clear: true };
 Player.EXIT_KEYS = { x: true, X: true };
+Player.TALK_KEYS = { t: true, T: true };
 
 // The player object is its own keydown listener (see addEventListener above).
 Player.prototype.handleEvent = function (e) {
@@ -99,6 +102,10 @@ Player.prototype.handleEvent = function (e) {
     e.preventDefault();
     if (Game.level.name === "town") { this.stopListening(); Game.leaveTown(); }
     else { UI.show("X leaves a town. In a dungeon, take the stairs up (<)."); }
+  } else if (Player.TALK_KEYS[e.key]) {
+    e.preventDefault();
+    var c = Companion.nearest() || (Game.level === Game.overworld ? Companion.list[0] : null);
+    if (c) { Dialogue.companion(c); } else { UI.show("T talks to a companion. Make a friend in town and ask them to come along."); }
   } else if (Player.WAIT_KEYS[e.key]) {
     e.preventDefault();
     UI.show("You wait.");
@@ -122,10 +129,14 @@ Player.prototype.tryStep = function (dx, dy) {
     return false;
   }
   if (!cell.passable) {
-    if (cell.type === "mountain") { UI.show("The mountains are too steep to climb."); }
+    if (Tiles[cell.type] && Tiles[cell.type].peak) { UI.show("The mountains are too steep to climb."); }
     return false;
   }
   var being = Game.beingAt(newX, newY);
+  if (being && being.companion && !being.downed) {
+    being._moveTo(this._x, this._y); // swap places with your companion
+    being = null;
+  }
   if (being) {
     if (being.hostile) { return this.attackTarget(being); }
     being.interact(this); // talk, or trade with a shopkeeper

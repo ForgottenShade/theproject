@@ -399,9 +399,14 @@ Traveller.prototype.goTo = function (t) {
   if (!this.path.length) { this.path = null; }
 };
 
-// One hour: wait, or take a step. Returns true when it just arrived.
+// One hour: wait, or walk (one square of the original map an hour: Overworld.SCALE squares now).
+// Returns true when it just arrived.
 Traveller.prototype.hour = function () {
   if (this.wait > 0) { this.wait--; if (!this.wait) { this.depart(); } return false; }
+  for (var i = 0; i < (Overworld.SCALE || 1); i++) { if (this._step()) { return true; } }
+  return false;
+};
+Traveller.prototype._step = function () {
   if (!this.path) { this.arrive(); return true; }
   var next = this.path.shift();
   this._moveTo(next[0], next[1]);

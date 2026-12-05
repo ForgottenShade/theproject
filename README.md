@@ -4,15 +4,18 @@ The small roguelike from the three-part
 [RogueBasin rot.js tutorial](https://roguebasin.com/index.php/Rot.js_tutorial),
 built with [rot.js](https://ondras.github.io/rot.js/hp/) and running as an Electron desktop app.
 
-A main menu lets you enter a new world. Every map (world, towns, dungeon levels) is 160 x 50 cells
-(capitals are bigger); the camera follows you, and `+` / `-` or the mouse wheel zoom from the whole map
+A main menu lets you enter a new world. The world map is 320 x 100 cells, dungeon levels 160 x 50, towns
+200 x 70 (capitals are bigger); the camera follows you, and `+` / `-` or the mouse wheel zoom from the whole map
 down to a close-up. The map view fills the window and refits whenever you resize it: a zoom level sets
 the smallest part of the map that must be visible, and the view grows to fill the rest of the screen.
 
-**The world map** is water (`~`), plains (`.`), hills (`n`) and mountains (`^`, impassable), grown with
-`ROT.Map.Cellular`. Three kingdoms share it, each with a capital (`Ω`) and three towns (`⌂`) joined by
+**The world map** is two continents in the sea (Overworld._continents: two noisy blobs, west and east,
+with bays bitten out by `ROT.Map.Cellular`), hills and mountains (`^`, impassable), and many kinds of land
+(see Biomes below). The sea and lakes can't be walked on and there's no way across yet: your continent holds
+your kingdom and one other, the far continent the third kingdom. Each kingdom has a capital (`Ω`) and three towns (`⌂`) joined by
 roads (`·`). You start next to the town of Caracas. There are two dungeons (`>`): stand on a town or
-dungeon and press E to go in. Each step on the world map takes 30 minutes, or 15 along a road.
+dungeon and press E to go in. Each step on the world map takes as long as the land it enters (15 minutes on grass, 20-30 in hills,
+deserts, forests or marsh), or 8 along a road.
 
 **Towns** have a cellular background of grass and trees. Buildings and dirt roads come from
 `ROT.Map.Digger`, the dungeon generator: its rooms become buildings, its corridors become roads.
@@ -21,8 +24,8 @@ The tavern (beds, a hearth), the blacksmith (an anvil) and the general store eac
 `@`) live in the other houses and walk to work at the shops or in the fields (`≈`) from 7:00 to 18:00,
 then go home. Walk off any edge of the map, or press X, to go back to the world map. A step takes 1 minute.
 
-**Dungeons** have 3 levels joined by stairs: `>` goes down, `<` goes up (from level 1, back to the world map).
-Deeper levels have more monsters (3, 5, then 7: giant rats, goblins, skeletons, orcs) and better loot.
+**Dungeons** have 5 levels joined by stairs: `>` goes down, `<` goes up (from level 1, back to the world map).
+Deeper levels have more monsters (3, 5, 7, 8, then 10: giant rats, goblins, skeletons, orcs) and better loot.
 Rooms have wood or stone floors, doors (`+`) and brick walls; you only see what's in your line of sight,
 and places you've seen stay on the map, dimmed. Chests (`*`) hold loot. On the bottom level of Pedro's Cellar
 one chest holds the ananas: get it into your bag to win. Pedro (`P`), its angry owner, is an orc who waits
@@ -66,6 +69,159 @@ All of this runs on the clock, once per game hour, wherever you are (`src/system
   to trade with it, at the prices of the nearest town (1 gold dearer when you buy). The general store in
   every town also buys and sells the four goods from the town's stores. Caravans and tax collectors can't
   be attacked.
+
+## Townsfolk: families, relationships and ageing
+
+Every home in a town holds a family (src/systems/Social.js). A town is 200 x 70 (a capital twice the area): the town proper in
+the middle, with hamlets (2-4 houses round their own fields) and lone farmsteads further out, joined by roads. People work at
+one of the nearest workplaces to home, so friendships form in clusters. Press **P** in a town for the people panel: each household,
+who's married or courting, and what everyone thinks of you, with the town's recent births, deaths and weddings.
+
+- **Opinions** run from -100 to 100 and start at 0 for strangers (families start with some history: spouses ~85,
+  parents and children 50, siblings 35). Each townsperson has an opinion of every other one, and of you.
+- **Interactions** are positive (+1 to +4 each way), neutral, or negative (-1 to -4). Two townsfolk within 10 squares of each
+  other (6:00-22:00) have one interaction a day; a pair is only checked once per tick and never meets twice in a day.
+  Chatting with someone (walk into them) is an interaction with you, once a day each; buying or selling pleases a shopkeeper.
+  The odds come from the pair's chemistry (their temperaments), how much they already like each other, and their flairs.
+- **Flairs**: *platonic* (positive interaction, both above 20), *romantic* (positive, both above 60; adults, single,
+  attracted, at most 12 years apart, not close kin), *familial* (inherited, or a wedding: a romantic couple of 30+ days,
+  positive interaction, both above 80), *rivalry* (negative interaction, both below -40). The chance is 10% at the threshold
+  rising to 40% at +/-100. Flairs drop off 10 points below the threshold (a marriage at 30: divorce); blood family stays.
+  Friends, couples and family get on better, rivals clash more. You can become a townsperson's friend or rival.
+  Every day each opinion slips 2% of the way back to 0, so ties that aren't kept up fade and their flairs end.
+- **Singles**: every new town has at least 2 single men and 2 single women of 18-40 (more in bigger towns); if one side runs
+  out, a newcomer of that sex arrives within a few months.
+- **Families**: patrilineal surnames (children take the father's; wives keep their own), siblings spread across houses,
+  widowed grandparents. Close kin (sharing a parent or grandparent, or a direct ancestor) never court or have children.
+  Newlyweds move into the husband's home, or a free house if that one is crowded.
+- **Ageing**: one game year = 365 days. Children (under 16) stay home, then take a job; at 65 people retire. Death chance
+  climbs with age (Gompertz curve); couples of a man and a woman (she 18-44) have babies, married ones more often, less as the
+  houses fill (4 people per house). A few young singles move in when a town is short of people (small towns run out of
+  partners who aren't cousins) and move away when it's crowded. A dead shopkeeper's shop passes to family or a helper.
+  The faction leader and guards are outside this system.
+
+### Talking, discounts and companions
+
+- **Dialogue**: walking into a townsperson (or a shopkeeper) opens a dialogue. Once a day each you pick how the chat goes:
+  pay a compliment (positive), make small talk (neutral), insult them (negative), or flirt (positive, and past 60 it can win
+  them as your partner, same 10%+ chance as townsfolk). "Ask about..." asks about their town (shops, workshops, hamlets, news),
+  their family, their friends and the people they don't get on with. Keys 1-9 pick, Esc leaves.
+- **Friend's discount**: a shopkeeper who counts you as a friend (or partner) sells at 10% off (market goods too).
+- **Companions** (src/systems/Companion.js): ask a friend to come with you for 50 gold, your partner for free (up to 3;
+  not shopkeepers, children or the retired). They follow you into towns and dungeons and aren't shown on the world map.
+  Walk into one to swap places; press **T** (or click them) to talk: their gear (a window next to your bag: drag weapons and
+  armour onto their slots, potions into their bag), how they fight, healing, or "go home".
+  - *Stay close*: within 2 squares, fights enemies within 3 of you. *Roam nearby*: fights anything they can see within 8 of
+    you. *Clear this level*: hunts every monster on the level, then stays close again. They always fight back when attacked.
+  - At 30% HP they drink a healing potion from their bag (they start with one).
+  - At 0 HP they're downed, not dead: they flash red, monsters ignore them, and you carry them between levels. Give them a
+    potion from your bag, or bandage them (10 minutes, 1d4 HP, not with an enemy in sight).
+  - Monsters go for the nearest of you and your companions; a heavy swing hits whoever stands on the red square.
+
+`npm run simulate -- --dump town.json` then `python scripts/plot-relationships.py town.json relationships.png` (needs matplotlib)
+draws the town's relationship map, friendship density between clusters and the opinion matrix.
+
+`npm run simulate` runs a town for a year without a window and prints the population month by month
+(`-- --runs 100` for the average of 100 towns, `-- --years 40` for the long run, `-- --capital` for a capital).
+Tuned result (200 x 70 towns, ~55 people; capitals ~100): 30 towns over one year -0.2% on average (~1 birth, ~1.2 deaths each);
+over 30 years towns +1.4%, over 25 years capitals -0.5%.
+
+## Travelling adventurers (src/systems/Adventurer.js)
+
+Four adventurers (orange `@`) wander the world. Each stays 2-5 days in a town's tavern, then sets off one
+morning for one of the four nearest towns (10 minutes of travel per world-map square, unseen on the road).
+Walk into one to talk:
+- **Buy the map** of the dungeon nearest that town (40 gold): the first 3 levels are made at once and their
+  layout (floors, walls, doors, stairs; not chests) goes onto your map, dimmed, so you can click-travel
+  through them. One map per town: a new one is drawn when they reach the next town.
+- **Their gear**: weapons, armour, potions and scrolls of uncommon rarity or better, at list price (no friend's
+  discount: they're strangers). What you buy is gone; what you sell them goes into their pack. They pick
+  up a thing or two more in each new town.
+- They wear their own armour and weapon (sellsword, ranger, cleric, treasure hunter).
+
+Besides Pedro's Cellar and the Old Mine, five more dungeons lie 5-12 squares from regional towns, so most
+towns have one nearby.
+
+## Rivers and streams
+
+On the world map, springs in the hills run down to the nearest sea or lake (Overworld._rivers: one cost
+field up from the water over lumpy ground, so the courses wind). Streams (`~`) that meet in threes, or meet
+a river, become rivers (`≈`). You can wade: a step into a river takes 45 minutes, into a stream 25. Where a
+road crosses one there's a bridge (`=`), as quick as the road. Half the regional towns are placed beside
+the water when they can be.
+
+A town on (or next to) a river on the world map has the river running across its map from the north
+edge to the south (Town._river): deep water you can't wade, with bridges wherever a road crosses, winding
+round the houses, fields and castle. If it would cut anything off from the way in, the town is made again
+(after many tries the river becomes a stream). A town on a stream gets a shallow stream you can walk through.
+
+## Quests (src/systems/Quests.js)
+
+Every shopkeeper, and one in five other grown-ups (16+), has a job now and then: pick "Any work for me?"
+when you talk to them (quest lines are yellow). J shows your quest journal.
+- **Fetch**: 1-3 things (a ring, bundles of herbs, a toolbox, a doll) lie on open ground around their town.
+- **Lost in a dungeon**: something in a pack on one level (1-5) of one of the two dungeons nearest the town.
+- **Stolen**: a monster of a named kind on a named level carries it (it shows in magenta). Kill it and take
+  it from its remains. Every monster carries loot now (`loot` in src/systems/AI.js): sometimes one of its
+  usual drops or something it found, often gold. It all drops where it dies.
+- **Rescue**: a friend of theirs is a captive on a dungeon level. Captives don't fight, and monsters leave
+  them alone, until you talk to them: they join you as a companion, free (even past the usual 3). Bring
+  them back to whoever asked; they stay with you.
+- **Delivery**: a letter or parcel for the general store in one of the four nearest towns; its keeper pays.
+Finishing a job pays gold and makes the giver like you 20 more. They have another job two days later.
+Dungeon things and captives are placed when you accept, or when that level is first made.
+
+## Threat
+
+Monsters pick their target among you and your companions by threat (Threat in src/systems/AI.js): the
+damage each of you has done to them (fading 3% a turn), plus how dangerous your gear looks (1.5 per point of
+AC above 10, plus your weapon's average damage), minus 3 per square of distance. "X turns on Y!" when they
+switch. Companions use the same numbers to choose: first monsters after you, then monsters after the other
+companions, then the strongest and nearest.
+
+Companion behaviours now include **Stay behind me**: within 2 squares of you, on the square furthest from
+the enemy's reach (never on a red square). They shoot if they have a bow and arrows, and only fight back in
+melee when there's nowhere safer to stand.
+
+## Biomes (src/game/Biomes.js)
+
+The world map is 320 x 100 squares (twice as detailed as before; the world is the same size, so a step is
+half as long). The land is grown at half size and smoothed up, then each square gets a temperature from its
+latitude (hottest on the equator, the middle row; coldest at the top and bottom edges; hills and mountains
+are a little colder) and a moisture from noise, the coast, rivers, a wet equator and dry belts either side
+of it. Those pick the kind of land:
+
+- Hot: jungle (wet), savannah, desert, and sand seas (`~`, the extreme desert: slow, no towns); desert hills
+  and desert mountains where the hills and mountains are dry.
+- Temperate: grassland, terraced hills (hills where it's wet), steppe (dry), wetlands and swamps (wet; swamps
+  in the warmer half), floodplains along the rivers in warm places, and farmland round the towns on good soil.
+- Cold: taiga (forest), tundra, glaciers and snowy peaks near the poles.
+- Water: seas, small inland lakes (at most 320 squares: Overworld.LAKE_MAX x S x S; a bigger one shrinks to
+  its deepest part), and tropical islands (small bits of land
+  in warm seas; a few are raised if there are none).
+
+Towns are never placed on glaciers, sand seas or mountains. The status bar names the land you're on.
+
+A town's map takes on the land of its square (Town.LANDS): sand, dunes and cacti in a desert, dry grass and
+acacias on the savannah, jungle trees and paddy fields, snow and pines in the taiga, mud, mangroves and marsh
+pools in a swamp, reeds and pools in wetlands, terraced fields in terraced hills, irrigated fields in deserts
+and on floodplains, extra fields in farmland. A town beside a lake or the sea on the world map has its shore
+(deep water) along the matching edge of its map; roads that run into it become piers.
+
+## World map vision
+
+The world map has fog of war too (Sight.world in src/systems/FOV.js): you see about 12 squares, 18 standing on
+a hill. Each hill between you and a square blocks half the view, so one hill hides nothing and two hide
+what's behind them; a mountain blocks it (you still see the mountain). Towns and roads are known from the
+start; a bought dungeon map marks the dungeon's entrance too. Caravans and tax collectors only show in sight.
+
+## Pause menu and dev mode
+
+Esc while playing opens the pause menu with a Game tab (resume, new world, controls, quit) and an Options
+tab. Its **Dev mode** toggle gives perfect vision everywhere, infinite HP, gold kept topped up to a full
+stack (999), and no hunger or fatigue. Townsfolk get an orange "Dev: set their opinion of you..." line
+(-100 = rival, 0, 100 = friend), and anyone joins you for free (children, shopkeepers, guards, rulers,
+travelling adventurers), past the usual limit of 3.
 
 ## Time, food and sleep
 
@@ -124,7 +280,7 @@ npm start
   attack him, click yourself to use what's here.
 - Attack: F (or walk into the enemy). Dodge: Q. Wait: `.` or numpad 5
 - Use (enter a town or dungeon, take stairs, sleep in a bed, open a chest you stand on): E, Enter or Space
-- Leave a town: X, or walk off the edge. Zoom: `+` / `-` or the mouse wheel. Faction borders: B
+- Leave a town: X, or walk off the edge. Zoom: `+` / `-` or the mouse wheel. Faction borders: B. People in a town: P. Talk to a companion: T
 - Trade with a caravan: walk into it on the world map (or press E when it's on your square)
 - Bag and character sheet (4x4, items stack): I. Double-click to equip gear or drink a potion. Esc closes windows, or opens the menu
 - In a chest window: drag items into your bag (or back), shift-click or double-click to move a
@@ -132,9 +288,10 @@ npm start
 
 `npm run selftest` plays through 3 worlds (menu, world map, dungeon, chests, bag, stairs down to the ananas, win, random keys
 and clicks), then checks the clock, zoom and camera, the window fit, daylight, towns, shops, villagers, food, sleep, dungeon levels,
-the kingdoms (capitals, roads, borders, castle, leader, guards), the economy (prices, growth, stone, metal, caravans, trading,
+the kingdoms (capitals, roads, borders, castle, leader, guards), the townsfolk (families, surnames, no close-kin couples, opinions,
+flairs, proximity meetings, births, deaths, the people panel), the economy (prices, growth, stone, metal, caravans, trading,
 taxes, firing soldiers), the combat rules, monster vision and diagonal moves, the heavy swing, equipment, potions and click-to-move
-(about 135 checks). It fails on any page error or failed check.
+(about 285 checks; `--social-only` runs just the townsfolk, companion, adventurer, quest, river and biome ones). It fails on any page error or failed check.
 
 ## Where each tutorial part lives
 

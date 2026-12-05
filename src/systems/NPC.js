@@ -6,10 +6,9 @@
 // One step per turn, along an A* path (diagonals allowed) that goes around other people.
 var Villager = function (x, y, opts) {
   var role = opts.role;
-  var color = { shopkeeper: "#ff8adf", farmer: "#9adf6a", leader: "#ffd24a", soldier: "#c8d0e0" }[role] || "#7fd0ff";
-  Entity.call(this, x, y, "@", color);
+  Entity.call(this, x, y, "@", Villager.COLORS[role] || Villager.COLORS.helper);
   this.name = opts.name;
-  this.role = role;        // shopkeeper | farmer | helper | leader | soldier
+  this.role = role;        // adventurer | shopkeeper | farmer | helper | child | elder | leader | soldier
   this.faction = opts.faction || null;
   this.shop = opts.shop || null;
   this.work = opts.work;   // { inside: [[x, y]...] } a building or a field
@@ -22,6 +21,9 @@ var Villager = function (x, y, opts) {
 };
 Villager.prototype = Object.create(Entity.prototype);
 Villager.prototype.constructor = Villager;
+
+Villager.COLORS = { adventurer: "#ffa040", shopkeeper: "#ff8adf", farmer: "#9adf6a", helper: "#7fd0ff", child: "#bfe8ff", elder: "#b8a8d8", leader: "#ffd24a", soldier: "#c8d0e0" };
+Villager.JOBS = { child: "a child", elder: "retired" };
 
 Villager.WORK_START = 7;
 Villager.WORK_END = 18;
@@ -55,6 +57,7 @@ Villager.prototype._inArea = function (area) {
 
 // Put them straight where they'd be at this time (when you arrive in town, or after sleeping).
 Villager.prototype.placeForTime = function () {
+  if (this.companion || this.captive) { return; }
   if (this.role === "shopkeeper" || this.role === "leader") { return; }
   var area = this._area();
   var level = this.level;
@@ -71,6 +74,8 @@ Villager.prototype.placeForTime = function () {
 };
 
 Villager.prototype.act = function () {
+  if (this.companion) { Companion.act(this); return; }
+  if (this.captive) { return; } // tied up until you free them (src/systems/Quests.js)
   if (!Game.running || Game.level !== this.level) { return; }
   if (this.role === "shopkeeper" || this.role === "leader") { return; } // they mind the counter (or the throne)
   var area = this._area();
@@ -132,10 +137,10 @@ Villager.prototype._findPath = function (goal, avoidPeople) {
 
 // Walking into them: shopkeepers trade, everyone else chats.
 Villager.prototype.interact = function () {
-  if (this.role === "shopkeeper") {
-    InventoryUI.openShop(this.level.shops[this.shop]);
-    return;
-  }
+  if (this.companion) { Dialogue.companion(this); return; }
+  if (this.captive) { Dialogue.captive(this); return; }
+  if (this.adventurer) { Dialogue.adventurer(this); return; }
+  if (Dev.on && !this.opinions) { Dialogue.dev(this); return; } // dev mode: guards and rulers can join you too
   if (this.role === "leader") { UI.show(this._report()); return; }
   if (this.role === "soldier") {
     var f = this.faction;
@@ -143,15 +148,18 @@ Villager.prototype.interact = function () {
       f.soldiers < 10 ? "We're spread thin. " + f.soldiers + " of us to hold the whole castle." : "Move along. " + f.soldiers + " of us keep the peace here.") + "\u201d");
     return;
   }
-  var town = this.level.poi;
-  if (town && town.stock && ROT.RNG.getUniform() < 0.5) {
-    UI.show(this.name + ": \u201c" + Villager.townTalk(town) + "\u201d");
-    return;
-  }
-  var line = Villager.LINES[Math.floor(ROT.RNG.getUniform() * Villager.LINES.length)];
-  var job = this.role === "farmer" ? "a farmer" : "works at the " + (this.work.name || "shops").toLowerCase();
-  UI.show(this.name + " (" + job + "): “" + line + "”");
+  // Townsfolk (and shopkeepers): a dialogue where you pick how today's chat goes (src/ui/Dialogue.js).
+  if (this.opinions) { Dialogue.villager(this); return; }
+  if (this.role === "shopkeeper") { InventoryUI.openShop(this.level.shops[this.shop]); }
 };
+
+// Companions: their own fighting turn, their AC from their gear, downed instead of dead.
+Villager.prototype.getAC = function () { return this.equipment ? Combat.armorClass(this) : 10; };
+Villager.prototype.getColor = function () { return this.companion ? Companion.colorOf(this) : this._color; };
+Villager.prototype.die = function () { if (this.companion) { Companion.down(this); } };
+
+Villager.RUDE = ["Can't you see I'm busy?", "What do you want now?", "Hmph.", "Go and bother someone else."];
+Villager.KIDS = ["Are you an adventurer? Have you fought an orc?", "Mum says I can't talk to strangers.", "Wanna see my frog?", "I'm going to be a knight when I grow up!"];
 
 // What the ruler says when you walk up to the throne: the state of the realm.
 Villager.prototype._report = function () {

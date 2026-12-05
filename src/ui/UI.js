@@ -47,13 +47,24 @@ var UI = {
       this._chip((Clock.isNight() ? "\u263e " : "\u2600 ") + Clock.text(), "clock"),
       this._chip(this._where())
     );
+    if (Game.level && Game.level.social) {
+      var pb = this._chip((Game.showPeople ? "Hide" : "Show") + " people (P)", "button" + (Game.showPeople ? " on" : ""));
+      pb.addEventListener("click", function () { Game.showPeople = !Game.showPeople; UI.hud(); });
+      me.append(pb);
+    }
     if (Game.level === Game.overworld) {
       var btn = this._chip((Game.showBorders ? "Hide" : "Show") + " borders (B)", "button" + (Game.showBorders ? " on" : ""));
       btn.addEventListener("click", function () { Game.toggleBorders(); });
       me.append(btn);
     }
+    Companion.list.forEach(function (c) {
+      var chip = UI._bar(c.first + (c.downed ? " DOWN" : ""), c.stats.hp, c.stats.maxHp, c.downed ? "#b01010" : "#3f9fbf");
+      chip.title = c.name + ": " + Companion.BEHAVIOURS[c.behaviour].name.toLowerCase() + " (T to talk)";
+      me.append(chip);
+    });
     el.appendChild(me);
     this.factions();
+    this.people();
 
     var e = Game.level && Game.enemyInSight();
     if (e) {
@@ -77,7 +88,11 @@ var UI = {
       return t && t.stock ? l.townName + " \u00b7 pop. " + Economy.popText(t) + " \u00b7 " + Economy.goodsText(t) : l.townName;
     }
     if (l.name === "dungeon") { return (l.dungeon ? l.dungeon.name : "Dungeon") + ", level " + l.depth; }
-    return "World map";
+    // On the world map: the kind of land you're standing on (or the town / dungeon's land).
+    var c = Game.player && l.cells[Game.player.getX() + "," + Game.player.getY()];
+    var poi = c && Game.poiAt(Game.player.getX(), Game.player.getY());
+    var land = Biomes.name(poi && poi.biome ? poi.biome : c && (c.bridgeOver || c.type));
+    return "World map" + (land ? " \u00b7 " + land : c && c.type === "wriver" ? " \u00b7 River" : c && c.type === "wstream" ? " \u00b7 Stream" : "");
   },
 
   // The faction panel (left side of the screen) while the borders are shown on the world map:
@@ -118,6 +133,56 @@ var UI = {
     }
   },
 
+  // The people panel (P in a town): every household, who's married or courting, how they feel
+  // about you, and the town's recent births, deaths and weddings.
+  people: function () {
+    var el = document.getElementById("people");
+    var L = Game.level;
+    var show = Game.running && Game.showPeople && L && L.social;
+    el.hidden = !show;
+    if (!show) { return; }
+    el.innerHTML = "";
+    var c = Social.census(L);
+    var head = document.createElement("div");
+    head.className = "faction-name";
+    head.textContent = "People of " + L.townName + " (" + c.people + ")";
+    var meta = document.createElement("div");
+    meta.className = "faction-meta";
+    meta.textContent = c.children + " children \u00b7 " + c.elders + " over 65 \u00b7 " + c.couples + " couples \u00b7 " + c.friends + " friendships \u00b7 " + c.rivals + " rivalries";
+    el.append(head, meta);
+    var live = L.social.people.filter(function (p) { return p.alive; });
+    L.social.homes.forEach(function (h, i) {
+      var folk = live.filter(function (p) { return p.home === h; });
+      if (!folk.length) { return; }
+      folk.sort(function (a, b) { return Social.age(b) - Social.age(a); });
+      var box = document.createElement("div");
+      box.className = "household";
+      var names = {};
+      folk.forEach(function (p) { names[p.surname] = (names[p.surname] || 0) + 1; });
+      var t = document.createElement("div");
+      t.className = "household-name";
+      t.textContent = "House " + (i + 1) + ": " + Object.keys(names).sort(function (a, b) { return names[b] - names[a]; }).join(" / ");
+      box.appendChild(t);
+      folk.forEach(function (p) {
+        var row = document.createElement("div");
+        row.className = "person";
+        var pt = Social.partner(p), you = Social.shown(p, "player");
+        row.textContent = p.first + " " + p.surname + ", " + Social.ageText(p) + " " + (p.role === "shopkeeper" ? "(" + p.work.name + ")" : "(" + p.role + ")") +
+          (pt ? (Social.spouse(p) ? " \u2665 married to " : " \u2661 courting ") + pt.first : "") +
+          " \u00b7 you " + (you > 0 ? "+" : "") + you + Social.playerFlairText(p).replace(/^, /, " ") + (p.companion ? " (with you)" : "");
+        row.style.color = Villager.COLORS[p.role] || "#ccc";
+        box.appendChild(row);
+      });
+      el.appendChild(box);
+    });
+    if (L.social.log.length) {
+      var news = document.createElement("div");
+      news.className = "faction-news";
+      news.textContent = L.social.log.slice(-8).map(function (n) { return "Day " + n.day + ": " + n.text; }).join("\n");
+      el.appendChild(news);
+    }
+  },
+
   _chip: function (text, cls) {
     var s = document.createElement("span");
     s.className = "chip " + (cls || "");
@@ -140,7 +205,7 @@ var UI = {
 
   // True while the main menu, a chest or a shop window is open (the inventory alone doesn't block walking).
   isBlocking: function () {
-    return Menu.isOpen() || InventoryUI.chest !== null || InventoryUI.shop !== null;
+    return Menu.isOpen() || InventoryUI.chest !== null || InventoryUI.shop !== null || Dialogue.isOpen();
   },
 
   banner: function (title, sub) {
@@ -152,7 +217,48 @@ var UI = {
   }
 };
 
-// The main menu.
+// Dev mode (Esc > Options): perfect vision (no fog anywhere: Sight.forPlayer), you can't be hurt,
+// gold never runs out, no hunger or tiredness, an extra dialogue line (in orange) to set anyone's
+// opinion of you to -100, 0 or 100, and anyone joins you for free (Companion.terms).
+var Dev = {
+  on: false,
+  GOLD: 999, // a full stack, refilled every turn
+
+  set: function (on) {
+    this.on = !!on;
+    var box = document.getElementById("opt-dev");
+    if (box) { box.checked = this.on; }
+    if (Game.running) {
+      UI.log(this.on ? "Dev mode on: perfect vision, infinite HP and gold, no hunger or fatigue." : "Dev mode off.", "warn");
+      this.tick();
+      InventoryUI.refresh();
+      Game.render();
+    }
+  },
+
+  // Every redraw while it's on: topped up.
+  tick: function () {
+    if (!this.on || !Game.player) { return; }
+    var p = Game.player, inv = p.inventory;
+    p.stats.hp = p.stats.maxHp;
+    p.satiation = 100;
+    p.fatigue = 0;
+    var g = inv.count("gold");
+    if (g < this.GOLD) { inv.add("gold", this.GOLD - g); }
+  },
+
+  // Set what someone thinks of you, and the friend / rival flairs that go with it.
+  setOpinion: function (p, v) {
+    p.opinions.player = v;
+    var pf = p.playerFlairs = p.playerFlairs || {};
+    delete pf.platonic; delete pf.rivalry;
+    if (v <= -100) { pf.rivalry = true; delete pf.romantic; }
+    else if (v >= 100) { pf.platonic = true; }
+    else { delete pf.romantic; }
+  }
+};
+
+// The main menu. While a game runs, Esc opens it as the pause menu, with a Game tab and an Options tab.
 var Menu = {
   el: null,
   isOpen: function () { return !!this.el && !this.el.hidden; },
@@ -167,11 +273,26 @@ var Menu = {
       c.hidden = !c.hidden;
     });
     document.getElementById("menu-quit").addEventListener("click", function () { window.close(); });
+    document.getElementById("tab-game").addEventListener("click", function () { self.tab("game"); });
+    document.getElementById("tab-options").addEventListener("click", function () { self.tab("options"); });
+    document.getElementById("opt-dev").addEventListener("change", function (e) { Dev.set(e.target.checked); });
     this.open();
+  },
+
+  tab: function (which) {
+    document.getElementById("menu-main").hidden = which !== "game";
+    document.getElementById("menu-options").hidden = which !== "options";
+    document.getElementById("tab-game").classList.toggle("active", which === "game");
+    document.getElementById("tab-options").classList.toggle("active", which === "options");
   },
 
   open: function () {
     document.getElementById("menu-resume").hidden = !Game.running;
+    document.getElementById("menu-tabs").hidden = !Game.running;
+    document.getElementById("menu-title").textContent = Game.running ? "Paused" : "Ananas aus Caracas";
+    document.getElementById("menu-new").textContent = Game.running ? "New world" : "Enter the world";
+    document.getElementById("opt-dev").checked = Dev.on;
+    this.tab("game");
     this.el.hidden = false;
     document.getElementById(Game.running ? "menu-resume" : "menu-new").focus();
   },

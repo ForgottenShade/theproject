@@ -107,7 +107,20 @@ var Items = {
     { id: "stone",  name: "Block of Stone",  glyph: "\u25a0", color: "#b8b0a0", category: "Trade", rarity: "common", maxStack: 50, desc: "Cut stone for houses and castle walls." },
     { id: "metal",  name: "Iron Ingot",      glyph: "\u2550", color: "#c0c8d8", category: "Trade", rarity: "common", maxStack: 50, desc: "Smiths and soldiers can never get enough." },
     { id: "luxury", name: "Bale of Silk and Spice", glyph: "\u00a7", color: "#e070e0", category: "Trade", rarity: "uncommon", maxStack: 50, desc: "Luxury goods. The court at the capital pays best." },
-    { id: "ananas",        name: "The Ananas",           glyph: "A", color: "#ffe14a", category: "Quest",     rarity: "epic",     maxStack: 1,   desc: "Pedro's prized pineapple. Get it out of here!" }
+    { id: "ananas",        name: "The Ananas",           glyph: "A", color: "#ffe14a", category: "Quest",     rarity: "epic",     maxStack: 1,   desc: "Pedro's prized pineapple. Get it out of here!" },
+    // Quest items (src/systems/Quests.js): never found in random loot.
+    { id: "q_ring",     name: "Lost Ring",        glyph: "=", color: "#ffd24a", category: "Quest", rarity: "uncommon", maxStack: 5, desc: "A plain gold band. Someone in town is missing it." },
+    { id: "q_herbs",    name: "Bundle of Herbs",  glyph: "\u2663", color: "#7ad060", category: "Quest", rarity: "common", maxStack: 10, desc: "Feverfew and sage, picked for a townsperson." },
+    { id: "q_tools",    name: "Toolbox",          glyph: "\u25a1", color: "#c09060", category: "Quest", rarity: "common", maxStack: 5, desc: "Hammers and chisels. Somebody left it lying about." },
+    { id: "q_doll",     name: "Rag Doll",         glyph: "&", color: "#f0a0c0", category: "Quest", rarity: "common", maxStack: 5, desc: "A child's doll, a bit muddy." },
+    { id: "q_heirloom", name: "Family Heirloom",  glyph: "\u00a4", color: "#ffd24a", category: "Quest", rarity: "rare", maxStack: 5, desc: "An old silver brooch with a family crest." },
+    { id: "q_relic",    name: "Old Relic",        glyph: "\u2020", color: "#e0d0a0", category: "Quest", rarity: "rare", maxStack: 5, desc: "A worn holy symbol from a forgotten shrine." },
+    { id: "q_journal",  name: "Lost Journal",     glyph: "\u2261", color: "#c0a080", category: "Quest", rarity: "uncommon", maxStack: 5, desc: "Water-stained notes of an explorer who never came back." },
+    { id: "q_idol",     name: "Stolen Idol",      glyph: "\u00a5", color: "#ffb030", category: "Quest", rarity: "rare", maxStack: 5, desc: "A little golden idol, taken in a raid." },
+    { id: "q_purse",    name: "Stolen Purse",     glyph: "$", color: "#d0a040", category: "Quest", rarity: "uncommon", maxStack: 5, desc: "Embroidered with someone's initials." },
+    { id: "q_amulet",   name: "Stolen Amulet",    glyph: "\"", color: "#60d0ff", category: "Quest", rarity: "rare", maxStack: 5, desc: "A blue stone on a chain, snatched by a monster." },
+    { id: "q_letter",   name: "Sealed Letter",    glyph: "\u2709", color: "#f0f0e0", category: "Quest", rarity: "common", maxStack: 5, desc: "To be delivered by hand. The seal is unbroken." },
+    { id: "q_parcel",   name: "Parcel",           glyph: "\u25a3", color: "#c8a070", category: "Quest", rarity: "common", maxStack: 5, desc: "Wrapped in brown paper and string." }
   ],
 
   byId: {},

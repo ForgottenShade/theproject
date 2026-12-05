@@ -5,12 +5,14 @@
 // world map), > goes down. Deeper levels have more monsters and better loot. The ananas and
 // Pedro are on the deepest level of Pedro's Cellar.
 var GameMap = {
-  DEPTH: 3,
-  MONSTERS_PER_LEVEL: [3, 5, 7],
+  DEPTH: 5,
+  MONSTERS_PER_LEVEL: [3, 5, 7, 8, 10],
   MONSTER_WEIGHTS: [
     { giant_rat: 5, goblin: 3 },
     { giant_rat: 1, goblin: 4, skeleton: 3, orc: 2 },
-    { goblin: 2, skeleton: 3, orc: 4 }
+    { goblin: 2, skeleton: 3, orc: 4 },
+    { goblin: 1, skeleton: 3, orc: 5 },
+    { skeleton: 3, orc: 6 }
   ],
 
   // opts: { depth, deepest, ananas, dungeon }

@@ -30,6 +30,8 @@ Entity.prototype.distanceTo = function (other) {
 };
 
 Entity.prototype.takeDamage = function (amount, from) {
+  if (this === Game.player && typeof Dev !== "undefined" && Dev.on) { return; } // dev mode: you can't be hurt
+  if (this.threat && from && from !== this) { Threat.add(this, from, amount); } // monsters remember who hurt them
   this.stats.hp = Math.max(0, this.stats.hp - amount);
   if (this.stats.hp === 0) { this.die(from); }
 };

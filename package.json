@@ -6,7 +6,8 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "selftest": "electron . --selftest"
+    "selftest": "electron . --selftest",
+    "simulate": "node scripts/simulate-social.js"
   },
   "license": "MIT",
   "dependencies": {

@@ -50,7 +50,22 @@ var Shops = {
     return this.withMarket(shop, Economy.caravanMarket(c));
   },
 
+  // A travelling adventurer's pack (src/systems/Adventurer.js): only what they carry, and what
+  // you buy is gone; what you sell them goes in their pack.
+  adventurer: function (adv) {
+    var shop = { kind: "adventurer", name: adv.name.split(" ")[0] + "'s pack", keeper: adv.being, adv: adv, lots: [], stock: null };
+    this.refreshMarket(shop);
+    return shop;
+  },
+
   refreshMarket: function (shop) {
+    if (shop.adv) {
+      var g = shop.adv.gear;
+      var pack = new Container(shop.name, 6, Math.max(1, Math.ceil(g.length / 6)));
+      g.forEach(function (l, i) { pack.slots[i] = { id: l.id, qty: l.qty, price: Math.max(1, Math.ceil(Items.price(l.id) * l.qty)) }; });
+      shop.stock = pack;
+      return;
+    }
     if (!shop.market) { return; }
     if (shop.market.caravan) { shop.market = Economy.caravanMarket(shop.market.caravan); } // prices of the nearest town
     var cols = 6;
@@ -64,16 +79,36 @@ var Shops = {
     shop.stock = stock;
   },
 
+  // Friends (and partners) of the shopkeeper pay 10% less (src/systems/Social.js). Lots keep their
+  // full price in `base`; `price` is what you pay.
+  applyDiscount: function (shop) {
+    var off = typeof Social !== "undefined" ? Social.discount(shop.keeper) : 0;
+    shop.discount = off;
+    (shop.stock ? shop.stock.slots : []).forEach(function (lot) {
+      if (!lot) { return; }
+      if (lot.base === undefined) { lot.base = lot.price; }
+      lot.price = off ? Math.max(1, Math.round(lot.base * (1 - off))) : lot.base;
+    });
+  },
+
   gold: function () { return Game.player.inventory.count("gold"); },
 
   // Buy the lot in stock slot `index`. Returns true if it worked.
   buy: function (shop, index) {
+    var ok = this._buy(shop, index);
+    if (ok && typeof Social !== "undefined") { Social.traded(shop.keeper); }
+    return ok;
+  },
+  _buy: function (shop, index) {
     var lot = shop.stock.slots[index];
     if (!lot) { return false; }
     if (lot.market) {
       var err = Economy.playerBuy(shop.market, lot.id);
-      UI.show(err || "You buy a " + Items.get(lot.id).name.toLowerCase() + " for " + lot.price + " gold.");
+      var back = !err && lot.base !== undefined ? lot.base - lot.price : 0; // the market charges full price: your discount back
+      if (back > 0) { Game.player.inventory.add("gold", back); }
+      UI.show(err || "You buy a " + Items.get(lot.id).name.toLowerCase() + " for " + lot.price + " gold" + (back > 0 ? " (friend's price)" : "") + ".");
       this.refreshMarket(shop);
+      this.applyDiscount(shop);
       return !err;
     }
     var item = Items.get(lot.id);
@@ -89,6 +124,12 @@ var Shops = {
     if (test.add(lot.id, lot.qty) > 0) { UI.show("Your bag is full."); return false; }
     inv.remove("gold", lot.price);
     inv.add(lot.id, lot.qty);
+    if (shop.adv) {
+      var gi = shop.adv.gear.findIndex(function (g) { return g.id === lot.id; });
+      if (gi >= 0) { shop.adv.gear.splice(gi, 1); }
+      this.refreshMarket(shop);
+      this.applyDiscount(shop);
+    }
     UI.show("You buy " + (lot.qty > 1 ? lot.qty + " x " : "the ") + item.name + " for " + lot.price + " gold.");
     return true;
   },
@@ -104,6 +145,11 @@ var Shops = {
 
   // Sell the stack in bag slot `index`.
   sell: function (shop, index) {
+    var ok = this._sell(shop, index);
+    if (ok && typeof Social !== "undefined") { Social.traded(shop.keeper); }
+    return ok;
+  },
+  _sell: function (shop, index) {
     var inv = Game.player.inventory;
     var stack = inv.slots[index];
     if (!stack) { return false; }
@@ -118,6 +164,7 @@ var Shops = {
       inv.add("gold", r.gold);
       UI.show("You sell " + r.qty + " x " + item.name + " for " + r.gold + " gold.");
       this.refreshMarket(shop);
+      this.applyDiscount(shop);
       return true;
     }
     if (shop.kind === "caravan") { UI.show("The caravan only deals in grain, stone, metal and luxury goods."); return false; }
@@ -127,6 +174,12 @@ var Shops = {
     var left = inv.add("gold", value);
     if (left > 0) { inv.slots[index] = stack; inv.remove("gold", value - left); UI.show("No room for the gold."); return false; }
     UI.show("You sell " + (stack.qty > 1 ? stack.qty + " x " : "the ") + item.name + " for " + value + " gold.");
+    if (shop.adv) {
+      var have = shop.adv.gear.find(function (g) { return g.id === stack.id; });
+      if (have) { have.qty += stack.qty; } else { shop.adv.gear.push({ id: stack.id, qty: stack.qty }); }
+      this.refreshMarket(shop);
+      this.applyDiscount(shop);
+    }
     return true;
   }
 };
