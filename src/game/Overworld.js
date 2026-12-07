@@ -28,73 +28,53 @@ var Overworld = {
     throw new Error("Could not generate a usable overworld");
   },
 
-  // Run a cellular automaton and return a lookup "x,y" -> true for live cells.
-  _cellular: function (W, H, fill, iterations, options) {
-    var alive = {};
-    var cellular = new ROT.Map.Cellular(W, H, options);
-    cellular.randomize(fill);
-    for (var i = 0; i < iterations - 1; i++) { cellular.create(); }
-    cellular.create(function (x, y, value) {
-      if (value) { alive[x + "," + y] = true; }
-    });
-    return alive;
-  },
-
-  // Scale a half-resolution layer up by S, then smooth it twice (majority of the 3x3 around).
-  _fine: function (coarse, W, H, S) {
-    var a = {};
-    for (var x = 0; x < W; x++) { for (var y = 0; y < H; y++) { if (coarse[Math.floor(x / S) + "," + Math.floor(y / S)]) { a[x + "," + y] = true; } } }
-    if (S === 1) { return a; }
-    for (var it = 0; it < 2; it++) {
-      var b = {};
-      for (var x2 = 0; x2 < W; x2++) {
-        for (var y2 = 0; y2 < H; y2++) {
-          var n = 0;
-          for (var dx = -1; dx <= 1; dx++) { for (var dy = -1; dy <= 1; dy++) { if (a[(x2 + dx) + "," + (y2 + dy)]) { n++; } } }
-          if (n >= 5) { b[x2 + "," + y2] = true; }
-        }
-      }
-      a = b;
-    }
-    return a;
-  },
-
   _cheb: function (a, b) {
-    var p = a.split(",").map(Number), q = b.split(",").map(Number);
-    return Math.max(Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1]));
+    var i = a.indexOf(","), j = b.indexOf(",");
+    return Math.max(Math.abs(+a.slice(0, i) - +b.slice(0, j)), Math.abs(+a.slice(i + 1) - +b.slice(j + 1)));
+  },
+
+  // "x,y" keys for every cell of a W x H map, by index (y * W + x); made once per map size.
+  keys: function (W, H) {
+    if (!this._keys || this._keys.W !== W || this._keys.H !== H) {
+      var k = new Array(W * H);
+      for (var y = 0; y < H; y++) { for (var x = 0; x < W; x++) { k[y * W + x] = x + "," + y; } }
+      k.W = W; k.H = H;
+      this._keys = k;
+    }
+    return this._keys;
   },
 
   _try: function (W, H) {
-    var smooth = { born: [5, 6, 7, 8], survive: [4, 5, 6, 7, 8] };
-    // The landforms are grown at half resolution and scaled up (smoothed), so they keep the same
-    // shapes on the bigger map (S = 2: 320 x 100).
+    // The land comes from plate tectonics (src/game/Tectonics.js): continents, the inland sea,
+    // mountain ranges along the plate boundaries, fjords. S: map squares per square of the
+    // original 160 x 50 map (S = 4 on the 640 x 200 map); distances below are x S.
     var S = this.SCALE = Math.max(1, Math.round(W / 160));
-    var land = this._fine(this._continents(Math.ceil(W / S), Math.ceil(H / S), smooth), W, H, S);
-    var high = this._fine(this._cellular(Math.ceil(W / S), Math.ceil(H / S), 0.45, 5, smooth), W, H, S);
-    var peak = this._fine(this._cellular(Math.ceil(W / S), Math.ceil(H / S), 0.42, 4, smooth), W, H, S);
-    var self = this;
+    var T = Tectonics.generate(W, H, S);
+    if (!T) { Overworld.why = Overworld.why || 'step 1'; return null; }
+    var self = this, N = W * H, KEYS = this.keys(W, H);
     var rnd = function (list) { return list[Math.floor(ROT.RNG.getUniform() * list.length)]; };
-
+    var FORMS = ["water", "plain", "hill", "mountain"];
+    var ty = new Array(N);
+    for (var i0 = 0; i0 < N; i0++) { ty[i0] = FORMS[T.form[i0]]; }
+    this._passes(ty, W, H, S, T);   // ways through the ranges, so no part of a continent is cut off
+    this._capLakes(ty, W, H, S);
+    this._rivers(ty, W, H, S, T);
+    var bio = Biomes.apply(ty, W, H, S); // climate: deserts to glaciers (src/game/Biomes.js)
+    var fjord = {}, strait = {};
+    T.fjords.forEach(function (fi) { fjord[fi] = true; });
+    (T.strait || []).forEach(function (si) { strait[si] = true; });
     var cells = {};
-    for (var x = 0; x < W; x++) {
-      for (var y = 0; y < H; y++) {
-        var key = x + "," + y;
-        var type = "water";
-        if (land[key]) {
-          type = "plain";
-          if (high[key]) { type = peak[key] ? "mountain" : "hill"; }
-        }
-        cells[key] = Tiles.make(type, x, y);
-      }
+    for (var i1 = 0; i1 < N; i1++) {
+      var x1 = i1 % W, c1 = Tiles.make(ty[i1], x1, (i1 - x1) / W);
+      if (fjord[i1] && ty[i1] === "water") { c1.fjord = true; c1.bg = "#0e2a4c"; }
+      if (strait[i1] && ty[i1] === "water") { c1.strait = true; }
+      cells[KEYS[i1]] = c1;
     }
-
-    this._capLakes(cells, W, H, S);
-    this._rivers(cells, W, H);
-    Biomes.apply(cells, W, H, S); // climate: deserts to glaciers (src/game/Biomes.js)
+    this.tect = T;
 
     // Two continents: the two biggest walkable landmasses. Each must be big enough for kingdoms.
     var comps = this._landmasses(cells, W, H);
-    if (comps.length < 2 || comps[0].length < 1400 * S * S || comps[1].length < 900 * S * S) { return null; }
+    if (comps.length < 2 || comps[0].length < 1000 * S * S || comps[1].length < 400 * S * S) { Overworld.why = 'small continents ' + comps.slice(0, 3).map(function (c) { return c.length; }); return null; }
     var contOf = {};
     comps.slice(0, 2).forEach(function (comp, ci) { comp.forEach(function (k) { contOf[k] = ci; }); });
     var spotsOn = [0, 1].map(function (ci) {
@@ -103,7 +83,7 @@ var Overworld = {
         return Tiles[cells[k].type].town && q[0] > 2 && q[1] > 2 && q[0] < W - 3 && q[1] < H - 3;
       });
     });
-    if (spotsOn[0].length < 1000 * S * S || spotsOn[1].length < 500 * S * S) { return null; }
+    if (spotsOn[0].length < 700 * S * S || spotsOn[1].length < 300 * S * S) { Overworld.why = 'few town spots'; return null; }
     var spots = spotsOn[0].concat(spotsOn[1]);
 
     // Kingdoms: the bigger continent holds the first two (the home kingdom among them), the other the third.
@@ -122,14 +102,14 @@ var Overworld = {
         continue;
       }
       var best = null, bestScore = -1;
-      for (var i = 0; i < mine.length; i += 2) {
+      for (var i = 0; i < mine.length; i += S) {
         var score = Math.min.apply(null, rivals.map(function (c) { return self._cheb(c, mine[i]); })) + ROT.RNG.getUniform() * 8 * S;
         if (score > bestScore) { bestScore = score; best = mine[i]; }
       }
       capitals.push(best);
     }
     for (var a = 0; a < capitals.length; a++) {
-      for (var b = a + 1; b < capitals.length; b++) { if (this._cheb(capitals[a], capitals[b]) < 36 * S) { return null; } }
+      for (var b = a + 1; b < capitals.length; b++) { if (this._cheb(capitals[a], capitals[b]) < 30 * S) { Overworld.why = Overworld.why || 'step 2'; return null; } }
     }
 
     // Regional towns around each capital: 10-26 squares away, nearer their own capital than any
@@ -144,9 +124,14 @@ var Overworld = {
       });
       for (var n = 0; n < this.TOWNS_PER_FACTION; n++) {
         cand = cand.filter(function (k) { return towns.every(function (t) { return self._cheb(t.key, k) >= 9 * S; }); });
-        if (!cand.length) { return null; }
+        if (!cand.length) { Overworld.why = Overworld.why || 'step 3'; return null; }
         // Towns like water: half the time, pick a spot beside a river or a stream if there is one.
         var wet = cand.filter(function (k) { return self._byWater(cells, k); });
+        // Each kingdom's first regional town is a sea port if it can be (ships, src/systems/Vehicles.js).
+        if (n === 0) {
+          var coast = cand.filter(function (k) { var sh = Biomes.shoreNear(cells, k.split(",").map(Number), 2 * S); return sh && sh.kind === "sea"; });
+          if (coast.length) { towns.push({ key: rnd(coast), faction: f, capital: false, port: true }); continue; }
+        }
         towns.push({ key: rnd(wet.length && ROT.RNG.getUniform() < 0.5 ? wet : cand), faction: f, capital: false });
       }
     }
@@ -157,7 +142,7 @@ var Overworld = {
     var near = Object.keys(fromHome).filter(function (k) {
       return fromHome[k] >= 3 * S && fromHome[k] <= 6 * S && Tiles[cells[k].type].town && towns.every(function (tw) { return tw.key !== k; });
     });
-    if (!near.length) { return null; }
+    if (!near.length) { Overworld.why = Overworld.why || 'step 4'; return null; }
     var startKey = rnd(near);
 
     // Two dungeons, far from all towns and from each other.
@@ -174,7 +159,7 @@ var Overworld = {
       return best;
     };
     var dungeon1 = far(), dungeon2 = far();
-    if (this._cheb(dungeon1, startKey) < 6 * S) { return null; }
+    if (this._cheb(dungeon1, startKey) < 6 * S) { Overworld.why = Overworld.why || 'step 5'; return null; }
 
     // More dungeons, each a short walk (5-12 squares) from a regional town, so every town has one
     // within reach (travelling adventurers sell maps of the nearest one).
@@ -254,95 +239,146 @@ var Overworld = {
           cells[k] = Tiles.make(over === "wriver" || over === "wstream" ? "wbridge" : "wroad", p[0], p[1]);
           cells[k].road = true;
           if (over === "wriver" || over === "wstream") { cells[k].bridgeOver = over; }
+          if (level._costCache && level._costCache.fn === Overworld.buildCost) { level._costCache[p[1] * W + p[0]] = Overworld.buildCost(cells[k]); } // the new road is cheap now
         }
       });
     });
-    if (townPois.some(function (t) { return !Overworld.cheapestPath(level, t.pos, townPois[t.faction].pos, Overworld.travelCost); })) { return null; }
+    if (townPois.some(function (t) { return !Overworld.cheapestPath(level, t.pos, townPois[t.faction].pos, Overworld.travelCost); })) { Overworld.why = Overworld.why || 'step 6'; return null; }
 
     // Territory: every cell belongs to the faction of the nearest town (8-way steps over any ground).
     level.owner = this._territory(cells, townPois, W, H);
+    level._costCache = null;
+    // Terrain landmarks (src/game/Landmarks.js): volcanoes, canyons, caves, waterfalls...
+    Landmarks.place(level, T, S).forEach(function (lm) { lm.continent = lm.mass; });
+    // Fortresses, ruins, crypts and monuments (src/game/Sites.js).
+    Sites.place(level, S);
+    // Ports: towns on the sea, a lake or a river get a harbour square (\u222a) where ships put in.
+    Vehicles.markPorts(level);
     return level;
-  },
-
-  // Land vs sea at half resolution: two continents (blobs round two centres, west and east, with a
-  // ragged noisy coast), a sea all round and between them. The cellular layer bites bays out of the
-  // coasts; a second noise makes a few inland lakes.
-  _continents: function (W, H, smooth) {
-    var cell = this._cellular(W, H, 0.6, 5, smooth);
-    var noise = new ROT.Noise.Simplex(), lakes = new ROT.Noise.Simplex();
-    var fbm = function (x, y) { return noise.get(x / 22, y / 22) * 0.6 + noise.get(x / 9 + 50, y / 9) * 0.3 + noise.get(x / 4 + 90, y / 4) * 0.15; };
-    var j = function (a) { return (ROT.RNG.getUniform() - 0.5) * 2 * a; };
-    var big = ROT.RNG.getUniform() < 0.5 ? 0 : 1; // which one is bigger
-    var centres = [0, 1].map(function (i) {
-      var size = i === big ? 1 : 0.8;
-      return { x: W * (i ? 0.73 : 0.27) + j(W * 0.03), y: H * 0.5 + j(H * 0.08), rx: W * 0.22 * size * (1 + j(0.05)), ry: H * 0.45 * (i === big ? 1 : 0.9) };
-    });
-    var land = {};
-    for (var x = 0; x < W; x++) {
-      for (var y = 0; y < H; y++) {
-        if (x < 3 || y < 1 || x > W - 4 || y > H - 2) { continue; }
-        var e = Infinity;
-        centres.forEach(function (c) { var dx = (x - c.x) / c.rx, dy = (y - c.y) / c.ry; e = Math.min(e, Math.sqrt(dx * dx + dy * dy)); });
-        var v = 1 - e + 0.38 * fbm(x, y);
-        var k = x + "," + y;
-        if (v <= 0) { continue; }
-        if (!cell[k] && v < 0.22) { continue; }                                // bays and coves
-        if (v > 0.25 && lakes.get(x / 7, y / 7) > 0.72) { continue; }          // inland lakes
-        land[k] = true;
-      }
-    }
-    return land;
   },
 
   LAKE_MAX: 80, // squares, x S x S: a bigger enclosed lake shrinks to its deepest part
 
-  _capLakes: function (cells, W, H, S) {
-    var max = this.LAKE_MAX * S * S, seen = {};
-    for (var k in cells) {
-      if (cells[k].type !== "water" || seen[k]) { continue; }
-      var comp = [k], edge = false;
-      seen[k] = true;
-      for (var i = 0; i < comp.length; i++) {
-        var p = comp[i].split(",").map(Number);
-        if (p[0] === 0 || p[1] === 0 || p[0] === W - 1 || p[1] === H - 1) { edge = true; }
-        for (var d = 0; d < 8; d += 2) {
-          var nk = (p[0] + ROT.DIRS[8][d][0]) + "," + (p[1] + ROT.DIRS[8][d][1]);
-          if (cells[nk] && cells[nk].type === "water" && !seen[nk]) { seen[nk] = true; comp.push(nk); }
+  // ty: kinds of land by index. Water cut off from the map edge and bigger than LAKE_MAX keeps only
+  // its deepest part (furthest from the shore); the rest becomes plain.
+  _capLakes: function (ty, W, H, S) {
+    var N = W * H, form = new Uint8Array(N);
+    for (var i = 0; i < N; i++) { form[i] = ty[i] === "water" ? 0 : 1; }
+    var wc = Tectonics.waterComps(W, H, form), max = this.LAKE_MAX * S * S;
+    var big = wc.sizes.map(function (n, id) { return !wc.edge[id] && n > max; });
+    if (!big.some(Boolean)) { return; }
+    var depth = Tectonics.distance(W, H, function (j) { return form[j] === 1; });
+    var members = {};
+    for (var j = 0; j < N; j++) { var c = wc.comp[j]; if (c >= 0 && big[c]) { (members[c] = members[c] || []).push(j); } }
+    for (var id in members) {
+      var m = members[id];
+      m.sort(function (a, b) { return depth[b] - depth[a]; });
+      m.slice(max).forEach(function (k) { ty[k] = "plain"; });
+    }
+  },
+
+  // Mountain passes. Where a range cuts a continent into parts you can't walk between, the cheapest
+  // way over (fewest mountain squares) becomes a pass; a few long ranges get an extra pass anyway.
+  // Each pass is a line of "pass" squares (slow going), remembered in this.passes.
+  _passes: function (ty, W, H, S, T) {
+    var N = W * H, self = this;
+    this.passes = [];
+    var walk = function (j) { return ty[j] !== "water" && ty[j] !== "mountain"; };
+    for (var round = 0; round < 12; round++) {
+      // Walkable parts (8-way).
+      var comp = new Int32Array(N).fill(-1), sizes = [], q = new Int32Array(N);
+      for (var i = 0; i < N; i++) {
+        if (!walk(i) || comp[i] >= 0) { continue; }
+        var id = sizes.length, qh = 0, qt = 0;
+        comp[i] = id; q[qt++] = i;
+        while (qh < qt) {
+          var j = q[qh++], x = j % W, y = (j - x) / W;
+          for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) {
+            var nx = x + dx, ny = y + dy, n = ny * W + nx;
+            if (nx >= 0 && ny >= 0 && nx < W && ny < H && comp[n] < 0 && walk(n)) { comp[n] = id; q[qt++] = n; }
+          } }
         }
+        sizes.push(qt);
       }
-      if (edge || comp.length <= max) { continue; }
-      // Keep the cells furthest from the shore (BFS inward from the shore cells).
-      var inComp = {};
-      comp.forEach(function (c) { inComp[c] = true; });
-      var depth = {}, queue = [];
-      comp.forEach(function (c) {
-        var q = c.split(",").map(Number);
-        if (ROT.DIRS[8].some(function (dd) { var n = (q[0] + dd[0]) + "," + (q[1] + dd[1]); return !inComp[n]; })) { depth[c] = 0; queue.push(c); }
-      });
-      for (var qi = 0; qi < queue.length; qi++) {
-        var q2 = queue[qi].split(",").map(Number);
-        for (var d2 = 0; d2 < 8; d2++) {
-          var n2 = (q2[0] + ROT.DIRS[8][d2][0]) + "," + (q2[1] + ROT.DIRS[8][d2][1]);
-          if (inComp[n2] && !(n2 in depth)) { depth[n2] = depth[queue[qi]] + 1; queue.push(n2); }
+      // A sizeable part that touches a mountain: find the shortest way over the mountains to a
+      // different sizeable part, if there is one within 10 squares (x S / 2).
+      var minPart = 60 * S * S, done = false;
+      var order = sizes.map(function (n, k) { return k; }).filter(function (k) { return sizes[k] >= minPart; });
+      for (var oi = 0; oi < order.length && !done; oi++) {
+        var src = order[oi];
+        var dist = new Int32Array(N).fill(-1), prev = new Int32Array(N).fill(-1), qq = [], qh2 = 0;
+        for (var s0 = 0; s0 < N; s0++) {
+          if (comp[s0] !== src) { continue; }
+          var sx = s0 % W, sy = (s0 - sx) / W;
+          for (var d0 = 0; d0 < 8; d0++) {
+            var mx = sx + ROT.DIRS[8][d0][0], my = sy + ROT.DIRS[8][d0][1], m0 = my * W + mx;
+            if (mx >= 0 && my >= 0 && mx < W && my < H && ty[m0] === "mountain" && dist[m0] < 0) { dist[m0] = 1; prev[m0] = s0; qq.push(m0); }
+          }
         }
+        var maxLen = 6 * S, hit = -1;
+        while (qh2 < qq.length && hit < 0) {
+          var c = qq[qh2++], cx = c % W, cy = (c - cx) / W;
+          if (dist[c] > maxLen) { break; }
+          for (var d1 = 0; d1 < 8; d1 += (S > 1 ? 2 : 1)) {
+            var ex = cx + ROT.DIRS[8][d1][0], ey = cy + ROT.DIRS[8][d1][1], e = ey * W + ex;
+            if (ex < 0 || ey < 0 || ex >= W || ey >= H || dist[e] >= 0) { continue; }
+            if (ty[e] === "mountain") { dist[e] = dist[c] + 1; prev[e] = c; qq.push(e); }
+            else if (comp[e] >= 0 && comp[e] !== src && sizes[comp[e]] >= minPart) { prev[e] = c; hit = e; break; }
+          }
+        }
+        if (hit < 0) { continue; }
+        var line = [];
+        for (var p = prev[hit]; p >= 0 && ty[p] === "mountain"; p = prev[p]) { ty[p] = "pass"; line.push(p); }
+        this.passes.push(line);
+        done = true;
       }
-      comp.sort(function (a, b) { return depth[b] - depth[a]; });
-      comp.slice(max).forEach(function (c) { var q3 = c.split(",").map(Number); cells[c] = Tiles.make("plain", q3[0], q3[1]); });
+      if (!done) { break; }
+    }
+    // A pass over one or two of the bigger ranges even if there's a way round.
+    var extra = ROT.RNG.getUniformInt(1, 2);
+    for (var t = 0; t < 400 && extra > 0; t++) {
+      var a = Math.floor(ROT.RNG.getUniform() * N);
+      if (ty[a] !== "mountain") { continue; }
+      var ax = a % W, ay = (a - ax) / W;
+      // Straight across, horizontally or vertically: walkable land both ends, 3-10 mountains between.
+      var dirs = ROT.RNG.getUniform() < 0.5 ? [[1, 0], [0, 1]] : [[0, 1], [1, 0]];
+      for (var di = 0; di < 2; di++) {
+        var dd = dirs[di], l1 = 0, l2 = 0;
+        while (ty[(ay + dd[1] * (l1 + 1)) * W + ax + dd[0] * (l1 + 1)] === "mountain" && l1 < 12 * S) { l1++; }
+        while (ty[(ay - dd[1] * (l2 + 1)) * W + ax - dd[0] * (l2 + 1)] === "mountain" && l2 < 12 * S) { l2++; }
+        var len = l1 + l2 + 1;
+        var e1 = (ay + dd[1] * (l1 + 1)) * W + ax + dd[0] * (l1 + 1), e2 = (ay - dd[1] * (l2 + 1)) * W + ax - dd[0] * (l2 + 1);
+        if (len < 3 || len > 3 * S + 2 || !walk(e1) || !walk(e2) || ty[e1] === "pass" || ty[e2] === "pass") { continue; }
+        var line2 = [];
+        for (var o = -l2; o <= l1; o++) { var pk = (ay + dd[1] * o) * W + ax + dd[0] * o; ty[pk] = "pass"; line2.push(pk); }
+        this.passes.push(line2);
+        extra--;
+        break;
+      }
     }
   },
 
   // On the same continent? (There's no way across the sea between them.)
   sameLand: function (a, b) { return !a || !b || a.continent === b.continent; },
 
-  // Walkable landmasses (8-way over passable land), biggest first.
+  // Walkable landmasses (8-way over passable land), biggest first: lists of "x,y" keys.
   _landmasses: function (cells, W, H) {
-    var seen = {}, out = [];
-    for (var k in cells) {
-      if (seen[k] || !cells[k].passable) { continue; }
-      var d = this._distances(cells, k, W, H);
-      var comp = Object.keys(d);
-      comp.forEach(function (c) { seen[c] = true; });
-      out.push(comp);
+    var N = W * H, KEYS = this.keys(W, H), ok = new Uint8Array(N), comp = new Int32Array(N).fill(-1), q = new Int32Array(N), out = [];
+    for (var i = 0; i < N; i++) { var c = cells[KEYS[i]]; ok[i] = c && c.passable ? 1 : 0; }
+    for (var s = 0; s < N; s++) {
+      if (!ok[s] || comp[s] >= 0) { continue; }
+      var qh = 0, qt = 0;
+      comp[s] = out.length; q[qt++] = s;
+      while (qh < qt) {
+        var j = q[qh++], x = j % W, y = (j - x) / W;
+        for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) {
+          var nx = x + dx, ny = y + dy, n = ny * W + nx;
+          if (nx >= 0 && ny >= 0 && nx < W && ny < H && ok[n] && comp[n] < 0) { comp[n] = out.length; q[qt++] = n; }
+        } }
+      }
+      var list = new Array(qt);
+      for (var k = 0; k < qt; k++) { list[k] = KEYS[q[k]]; }
+      out.push(list);
     }
     return out.sort(function (a, b) { return b.length - a.length; });
   },
@@ -365,51 +401,55 @@ var Overworld = {
 
   // Rivers and streams. One cost field from every water cell up into the land (lumpy, so the
   // courses wind); each spring follows it downhill to the water. Overlapping courses merge.
-  _rivers: function (cells, W, H) {
-    var lump = {}, dist = {}, next = {};
-    var heap = new MinHeap();
-    for (var k in cells) {
-      lump[k] = 1 + ROT.RNG.getUniform() * 2.5;
-      if (cells[k].type === "water") { dist[k] = 0; heap.push(0, k); }
+  // ty: kinds of land by index (changed in place).
+  _rivers: function (ty, W, H, S, T) {
+    var N = W * H, dist = new Float64Array(N).fill(Infinity), next = new Int32Array(N).fill(-1);
+    var heap = new MinHeap(), lump = new Float32Array(N), wn = new ROT.Noise.Simplex();
+    for (var i = 0; i < N; i++) {
+      var lx = i % W, ly = (i - lx) / W;
+      // Lumpy ground: random per square plus broad swells, so the courses wind and meander.
+      lump[i] = (0.7 + ROT.RNG.getUniform() * 0.6) * Math.exp(2.2 * wn.get(lx / (4 * S), ly / (4 * S)) + 0.8 * wn.get(lx / (1.3 * S) + 30, ly / (1.3 * S)))
+        * (T ? 1 + 8 * Math.max(0, T.height[i]) + 6 * T.relief[i] : 1); // water runs down the valleys between the ranges
+      if (ty[i] === "water") { dist[i] = 0; heap.push(0, i); }
     }
     var rise = { plain: 1, hill: 2.2 };
     while (heap.size()) {
-      var top = heap.pop(), key = top.value;
-      if (top.priority > dist[key]) { continue; }
-      var p = key.split(",").map(Number);
-      for (var i = 0; i < 8; i += 2) { // 4 directions: rivers run edge to edge
-        var nk = (p[0] + ROT.DIRS[8][i][0]) + "," + (p[1] + ROT.DIRS[8][i][1]);
-        var c = cells[nk];
-        if (!c || !rise[c.type]) { continue; }
-        var nd = dist[key] + rise[c.type] * lump[nk];
-        if (!(nk in dist) || nd < dist[nk]) { dist[nk] = nd; next[nk] = key; heap.push(nd, nk); }
+      var top = heap.pop(), j = top.value;
+      if (top.priority > dist[j]) { continue; }
+      var x = j % W, y = (j - x) / W;
+      for (var d = 0; d < 4; d++) { // 4 directions: rivers run edge to edge
+        var nx = x + (d === 0 ? 1 : d === 1 ? -1 : 0), ny = y + (d === 2 ? 1 : d === 3 ? -1 : 0);
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) { continue; }
+        var n = ny * W + nx, r = rise[ty[n]];
+        if (!r) { continue; }
+        var nd = dist[j] + r * lump[n];
+        if (nd < dist[n]) { dist[n] = nd; next[n] = j; heap.push(nd, n); }
       }
     }
     // Springs: in the hills, far from the water (the furthest first), not too close to each other.
-    var S = this.SCALE || 1;
-    var springs = Object.keys(dist).filter(function (k) { return cells[k].type === "hill" && dist[k] >= 18 * S; });
+    var springs = [];
+    for (var s = 0; s < N; s++) { if (ty[s] === "hill" && dist[s] < Infinity) { springs.push(s); } }
+    // (the far half of the hills from the water)
     springs.sort(function (a, b) { return dist[b] - dist[a]; });
-    springs = springs.slice(0, Math.max(40, Math.round(springs.length * 0.4)));
+    springs = springs.slice(0, Math.round(springs.length * 0.5));
     var picked = [];
     var take = function () {
       for (var tries = 0; tries < 60 && springs.length; tries++) {
-        var s = springs.splice(Math.floor(ROT.RNG.getUniform() * springs.length), 1)[0];
-        if (picked.every(function (o) { return Overworld._cheb(o, s) >= 7 * S; })) { picked.push(s); return s; }
+        var sp = springs.splice(Math.floor(ROT.RNG.getUniform() * springs.length), 1)[0];
+        var sx = sp % W, sy = (sp - sx) / W;
+        if (picked.every(function (o) { return Math.max(Math.abs(o[0] - sx), Math.abs(o[1] - sy)) >= 4 * S; })) { picked.push([sx, sy]); return sp; }
       }
-      return null;
+      return -1;
     };
-    var flow = {};
-    var run = function (s, river) {
-      for (var k2 = s; k2 && cells[k2].type !== "water"; k2 = next[k2]) {
-        flow[k2] = (flow[k2] || 0) + (river ? 3 : 1);
-      }
+    var flow = new Uint8Array(N);
+    var run = function (sp, river) {
+      for (var k = sp; k >= 0 && ty[k] !== "water"; k = next[k]) { flow[k] = Math.min(250, flow[k] + (river ? 3 : 1)); }
     };
-    for (var r = 0; r < this.RIVERS * S; r++) { var s1 = take(); if (s1) { run(s1, true); } }
-    for (var t = 0; t < this.STREAMS * S; t++) { var s2 = take(); if (s2) { run(s2, false); } }
-    for (var fk in flow) {
-      var q2 = fk.split(",").map(Number);
-      cells[fk] = Tiles.make(flow[fk] >= 3 ? "wriver" : "wstream", q2[0], q2[1]);
-    }
+    // The land is S x S times the original map, but there's as much of it per continent; more
+    // rivers for more land.
+    for (var r1 = 0; r1 < this.RIVERS * S; r1++) { var a1 = take(); if (a1 >= 0) { run(a1, true); } }
+    for (var t1 = 0; t1 < this.STREAMS * S; t1++) { var a2 = take(); if (a2 >= 0) { run(a2, false); } }
+    for (var f = 0; f < N; f++) { if (flow[f]) { ty[f] = flow[f] >= 3 ? "wriver" : "wstream"; } }
   },
 
   // Travelling (caravans, the tax collector): roads are much quicker than open country.
@@ -421,60 +461,69 @@ var Overworld = {
   // Dijkstra from `from` to `to` (8 directions), cost(cell) per step (0 = impassable).
   // Returns the list of cells from `from` to `to`, or null.
   cheapestPath: function (level, from, to, cost) {
-    var tree = this.costTree(level, from, cost);
-    var key = to[0] + "," + to[1];
-    if (!(key in tree.dist)) { return null; }
-    var path = [];
-    while (key) { path.push(key.split(",").map(Number)); key = tree.prev[key]; }
-    return path.reverse();
+    return this.costTree(level, from, cost, to).path(to);
   },
 
-  // All cheapest paths out of `from`: { dist: "x,y" -> cost, prev: "x,y" -> previous "x,y" }.
-  costTree: function (level, from, cost) {
-    var dist = {}, prev = {};
-    var start = from[0] + "," + from[1];
+  // All cheapest paths out of `from` (or until `stopAt` is reached): { dist, prev } by index
+  // (y * width + x), with .reach([x, y]) and .path([x, y]).
+  costTree: function (level, from, cost, stopAt) {
+    var W = level.width, H = level.height, N = W * H, KEYS = this.keys(W, H);
+    if (!level._costCache || level._costCache.fn !== cost) {
+      // The cost of each cell, read once (the map's cells don't change after it's made, apart from roads).
+      var cc = new Float32Array(N);
+      for (var i = 0; i < N; i++) { var c0 = level.cells[KEYS[i]]; cc[i] = c0 ? (cost(c0) || 0) : 0; }
+      cc.fn = cost;
+      if (level.pois) { level._costCache = cc; }
+      var costs = cc;
+    } else { costs = level._costCache; }
+    var dist = new Float64Array(N).fill(Infinity), prev = new Int32Array(N).fill(-1);
+    var start = from[1] * W + from[0], stop = stopAt ? stopAt[1] * W + stopAt[0] : -1;
     dist[start] = 0;
     var heap = new MinHeap();
     heap.push(0, start);
     while (heap.size()) {
-      var top = heap.pop();
-      var key = top.value;
-      if (top.priority > dist[key]) { continue; }
-      var p = key.split(",").map(Number);
-      for (var i = 0; i < 8; i++) {
-        var nx = p[0] + ROT.DIRS[8][i][0], ny = p[1] + ROT.DIRS[8][i][1];
-        var nk = nx + "," + ny;
-        var cell = level.cells[nk];
-        if (!cell) { continue; }
-        var c = cost(cell);
+      var top = heap.pop(), j = top.value;
+      if (top.priority > dist[j]) { continue; }
+      if (j === stop) { break; } // (a path search: no need to look further)
+      var x = j % W, y = (j - x) / W;
+      for (var d = 0; d < 8; d++) {
+        var nx = x + ROT.DIRS[8][d][0], ny = y + ROT.DIRS[8][d][1];
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) { continue; }
+        var n = ny * W + nx, c = costs[n];
         if (!c) { continue; }
-        if (i % 2) { c *= 1.01; } // prefer straight steps when it's a tie
-        var nd = dist[key] + c;
-        if (!(nk in dist) || nd < dist[nk]) {
-          dist[nk] = nd;
-          prev[nk] = key;
-          heap.push(nd, nk);
-        }
+        if (d % 2) { c *= 1.01; } // prefer straight steps when it's a tie
+        var nd = dist[j] + c;
+        if (nd < dist[n]) { dist[n] = nd; prev[n] = j; heap.push(nd, n); }
       }
     }
-    return { dist: dist, prev: prev };
+    return {
+      dist: dist, prev: prev,
+      reach: function (p) { return dist[p[1] * W + p[0]] < Infinity; },
+      path: function (p) {
+        var k = p[1] * W + p[0];
+        if (!(dist[k] < Infinity)) { return null; }
+        var out = [];
+        for (; k >= 0; k = prev[k]) { out.push([k % W, (k - k % W) / W]); }
+        return out.reverse();
+      }
+    };
   },
 
   // Multi-source breadth-first search from every town over all cells: "x,y" -> faction index.
   _territory: function (cells, towns, W, H) {
-    var owner = {};
-    var queue = [];
-    towns.forEach(function (t) { var k = t.pos[0] + "," + t.pos[1]; owner[k] = t.faction; queue.push(k); });
-    for (var qi = 0; qi < queue.length; qi++) {
-      var key = queue[qi];
-      var p = key.split(",").map(Number);
-      for (var i = 0; i < 8; i++) {
-        var nk = (p[0] + ROT.DIRS[8][i][0]) + "," + (p[1] + ROT.DIRS[8][i][1]);
-        if (nk in owner || !cells[nk]) { continue; }
-        owner[nk] = owner[key];
-        queue.push(nk);
+    var N = W * H, KEYS = this.keys(W, H), own = new Int8Array(N).fill(-1), q = new Int32Array(N), qt = 0;
+    towns.forEach(function (t) { var k = t.pos[1] * W + t.pos[0]; own[k] = t.faction; q[qt++] = k; });
+    for (var qh = 0; qh < qt; qh++) {
+      var j = q[qh], x = j % W, y = (j - x) / W;
+      for (var d = 0; d < 8; d++) {
+        var nx = x + ROT.DIRS[8][d][0], ny = y + ROT.DIRS[8][d][1];
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) { continue; }
+        var n = ny * W + nx;
+        if (own[n] < 0) { own[n] = own[j]; q[qt++] = n; }
       }
     }
+    var owner = {};
+    for (var i = 0; i < N; i++) { if (own[i] >= 0) { owner[KEYS[i]] = own[i]; } }
     return owner;
   },
 

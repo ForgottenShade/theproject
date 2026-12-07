@@ -3,13 +3,13 @@
 // engine runs whichever level you're on. Every map is 160 x 50 cells. The camera shows a window
 // of it (zoom with + / - or the mouse wheel) that follows the player.
 var Game = {
-  WIDTH: 160,  // dungeon levels
-  HEIGHT: 50,
-  WORLD: [320, 100], // the world map
+  WIDTH: 320,  // dungeon levels
+  HEIGHT: 100,
+  WORLD: [640, 200], // the world map
 
   // Zoom levels: how many cells the camera shows. The first one is the whole map.
-  ZOOMS: [[320, 100], [160, 50], [128, 40], [96, 30], [80, 25], [64, 20], [48, 15], [32, 10]],
-  zoom: 4,
+  ZOOMS: [[640, 200], [320, 100], [160, 50], [128, 40], [96, 30], [80, 25], [64, 20], [48, 15], [32, 10]],
+  zoom: 5,
   display: null,
   engine: null,
   player: null,
@@ -92,11 +92,17 @@ var Game = {
   },
 
   // Top-left map cell the camera shows: centred on the player, kept inside the map.
+  // Middle-drag moves the camera off the player (src/ui/MapUI.js): Game.pan holds where it was left,
+  // until you take a step or change level.
+  pan: null,
   camera: function () {
     var z = this.view;
     var W = this.level ? this.level.width : this.WIDTH, H = this.level ? this.level.height : this.HEIGHT;
     var p = this.player;
     var ox = 0, oy = 0;
+    if (this.pan && this.pan.level === this.level) {
+      return [Math.max(0, Math.min(Math.max(0, W - z[0]), this.pan.x)), Math.max(0, Math.min(Math.max(0, H - z[1]), this.pan.y))];
+    }
     if (p && z[0] < W) { ox = Math.max(0, Math.min(W - z[0], p.getX() - Math.floor(z[0] / 2))); }
     if (p && z[1] < H) { oy = Math.max(0, Math.min(H - z[1], p.getY() - Math.floor(z[1] / 2))); }
     return [ox, oy];
@@ -117,6 +123,8 @@ var Game = {
     Economy.advance(minutes); // towns, caravans and tax collectors, once per game hour
     Social.advance();         // townsfolk meet every hour; births and deaths at midnight
     Adventurers.advance();    // travelling adventurers move between taverns
+    Vehicles.advance();       // feed, wages and upkeep at midnight, foals, wind, pirates, thieves
+    Estate.advance();         // your businesses: workshops, sales and wages at midnight; merchant caravans on the road
   },
 
   // ---- Worlds and levels ----
@@ -132,8 +140,11 @@ var Game = {
     Social.reset();
     Companion.reset();
     Quests.reset();
+    Vehicles.reset();
+    Estate.reset();
 
     this.overworld = Overworld.generate(this.WORLD[0], this.WORLD[1]);
+    Wilds.reset(this.overworld); // every other square's ground-level map, made when you get there (src/game/Wilds.js)
     Economy.init(this.overworld);
     Adventurers.reset(this.overworld);
     this.overworld.scheduler = new ROT.Scheduler.Simple(); // just the player: caravans move with the clock
@@ -143,7 +154,7 @@ var Game = {
     ow.memory = {};
     for (var ck in ow.cells) {
       var c = ow.cells[ck], poi = ow.pois[ck];
-      if (c.road || (poi && poi.kind === "town")) { ow.memory[ck] = { ch: c.ch, fg: c.fg, bg: c.bg }; }
+      if (c.road || c.harbour || (poi && (poi.kind === "town" || poi.type === "fortress"))) { ow.memory[ck] = { ch: c.ch, fg: c.fg, bg: c.bg }; }
     }
     this.player = new Player(this.overworld.start[0], this.overworld.start[1]);
     this.overworld.scheduler.add(this.player, true);
@@ -159,7 +170,9 @@ var Game = {
 
   // The overworld place at (x, y), if any: { kind: "town"|"dungeon", name, ... }.
   poiAt: function (x, y) {
-    return this.overworld && this.overworld.pois[x + "," + y];
+    if (!this.overworld) { return null; }
+    var k = x + "," + y, c = this.overworld.cells[k];
+    return this.overworld.pois[k] || (c && c.landmark) || null; // (the Eye's rings are part of it too)
   },
 
   _newScheduler: function (level) {
@@ -169,7 +182,8 @@ var Game = {
   },
 
   // Go into the town at overworld position `pos` (default: the home town).
-  enterTown: function (pos) {
+  // `where(level)`: the tile to come in on (walking in from the next square at ground level).
+  enterTown: function (pos, byShip, where) {
     pos = pos || this.overworld.town;
     var poi = this.poiAt(pos[0], pos[1]);
     if (!poi.level) {
@@ -188,13 +202,36 @@ var Game = {
       ". Shops: the tavern (beds, food), the blacksmith and the general store (it trades goods too)." +
       (poi.capital ? " The castle is in the middle: " + fac.leader + " sits on the throne." : "") +
       " The land here: " + (Biomes.name(town.biome) || "grassland").toLowerCase() + (town.shore ? ", on the shore of " + (town.shore.kind === "lake" ? "a lake" : "the sea") : "") + "." +
-      (town.water === "river" ? " A river runs through town: cross it on a bridge (=)." : town.water === "stream" ? " A stream runs through town." : "") + " X or the map edge leaves.");
-    this._switchTo(town, town.start);
+      (town.water === "river" ? " A river runs through town: cross it on a bridge (=)." : town.water === "stream" ? " A stream runs through town." : "") +
+      (town.harbour ? " There's a harbour with a shipyard." : "") + " X or the map edge leaves. V: your caravan and ships.");
+    var at = town.start;
+    if (byShip && town.harbour) { at = Companion._spotNear(town, town.harbour.quay[0]) || town.harbour.quay[0]; }
+    if (where) { at = where(town) || at; }
+    this._switchTo(town, at);
+  },
+
+  // Go into the terrain landmark at overworld position `pos` (src/game/Landmarks.js).
+  enterLandmark: function (pos, where) {
+    var poi = this.poiAt(pos[0], pos[1]);
+    poi.fromWilds = !!(this.level && this.level.wilds); // (a cave: climbing out takes you back to the ground there)
+    pos = poi.pos; // (from anywhere on the Eye's rings: you come back out at its middle)
+    if (!poi.level) {
+      poi.level = Landmarks.generate(poi);
+      poi.level.worldPos = pos;
+      poi.worldPos = pos;
+      poi.levels = [poi.level];
+      this._newScheduler(poi.level);
+    }
+    var L = poi.level, def = Landmarks.TYPES[poi.type];
+    UI.show(poi.name + ", " + (def.article || "a") + " " + def.name.toLowerCase() + ". " + (Landmarks.INTRO[poi.type] || "") +
+      (L.fog ? " It's dark in here. The stairs (<) lead back out." : " Walk off the edge onto the next square, or press X for the world map."));
+    this._switchTo(L, (where && !L.fog && where(L)) || L.start);
   },
 
   leaveTown: function () {
     var pos = this.level.worldPos;
-    UI.show("You leave " + this.level.townName + " and head out into the wilds.");
+    UI.show(this.level.wilds ? "You look up from the ground at the world map." : "You leave " + this.level.townName + " and head out into the wilds.");
+    if (this.level.site) { this.level.site.visited = true; }
     this._switchTo(this.overworld, pos);
   },
 
@@ -203,6 +240,7 @@ var Game = {
     pos = pos || this.overworld.entrance;
     var poi = this.poiAt(pos[0], pos[1]);
     if (!poi.levels) { poi.levels = []; poi.worldPos = pos; }
+    poi.fromWilds = !!(this.level && this.level.wilds);
     UI.show("You enter " + poi.name + " (level 1 of " + GameMap.DEPTH + "). F attacks, Q dodges. Stairs > lead deeper, < back up." +
       (poi.mapped ? " Your map shows the first " + poi.mapped + " levels." : "") +
       (poi.ananas ? " The ananas is somewhere at the bottom." : ""));
@@ -249,9 +287,9 @@ var Game = {
     var level = this.level;
     var poi = level.dungeon;
     var depth = level.depth + dir;
-    if (depth < 1) {
-      UI.show("You climb back out into the daylight.");
-      this._switchTo(this.overworld, poi.worldPos);
+    if (level.site) { Sites.takeStairs(level, dir); return; } // a crypt's vaults
+    if (depth < 1 || (level.landmark && dir < 0)) { // (a cave or a blue hole has just the one level)
+      this._climbOut(poi);
       return;
     }
     var next = this._dungeonLevel(poi, depth);
@@ -259,10 +297,48 @@ var Game = {
     this._switchTo(next, dir > 0 ? next.start : next.down);
   },
 
+  // Stairs in a building (src/game/Floors.js): dir +1 = up (<), -1 = down (>). You come out on the
+  // same square one floor up or down. Upstairs shares the town's clock and people (they carry on below).
+  climb: function (dir) {
+    var from = this.level, to = Floors.next(from, dir);
+    if (!to) { return; }
+    var ground = from.ground || from;
+    to.scheduler = ground.scheduler;
+    var pos = [this.player.getX(), this.player.getY()];
+    if (!to.cells[pos.join(",")]) { return; }
+    UI.show(dir > 0 ? (to.floorNo === 1 ? "You climb the stairs." : "You climb up to the next floor.") + " What you can see through the windows and over the walls is drawn as it is; what you saw before is dimmed. > goes back down." :
+      to === ground ? "You go back downstairs." : "You go down a floor.");
+    this._switchTo(to, pos);
+  },
+
+  // Go to a fortress, ruin, crypt or monument (src/game/Sites.js).
+  enterSite: function (pos, where) {
+    var poi = this.poiAt(pos[0], pos[1]);
+    if (!poi.level) {
+      poi.level = Sites.generate(poi);
+      poi.level.worldPos = poi.pos;
+      poi.worldPos = poi.pos;
+      this._newScheduler(poi.level);
+    }
+    Sites.onEnter(poi);
+    UI.show(Sites.intro(poi));
+    this._switchTo(poi.level, (where && where(poi.level)) || poi.level.start);
+  },
+
   // Older name, kept for the selftest: climbing out of the dungeon from wherever you are.
   leaveDungeon: function () {
-    var poi = this.level.dungeon;
+    this._climbOut(this.level.dungeon);
+  },
+
+  // Out of a dungeon or a cave: back to where you went in (the ground there, or the world map).
+  _climbOut: function (poi) {
     UI.show("You climb back out into the daylight.");
+    if (poi.fromWilds && Wilds.ow === this.overworld) {
+      var q = poi.pos || poi.worldPos;
+      Wilds.go(q[0], q[1], function () { return Wilds.hub(q[0], q[1]); }, null);
+      UI.show("You climb back out into the daylight.");
+      return;
+    }
     this._switchTo(this.overworld, poi.worldPos);
   },
 
@@ -333,10 +409,12 @@ var Game = {
   // Put the player on `level` at `pos`, and run that level's scheduler.
   _switchTo: function (level, pos) {
     if (this.engine) { this.engine.lock(); }
+    Vehicles.onSwitch(this.level, level, pos); // the caravan waits outside (or at the stables), and rejoins you
     this.level = level;
     if (level.name === "dungeon") { this.dungeon = level; }
     this.hover = null;
     this.visible = null;
+    this.pan = null;
     this.player.stopTravel();
     this.player._x = pos[0];
     this.player._y = pos[1];
@@ -430,20 +508,30 @@ var Game = {
 
     if (typeof Dev !== "undefined") { Dev.tick(); }
     for (var ck in level.chests) { if (level.chests[ck].questPile && level.chests[ck].isEmpty()) { delete level.chests[ck]; } } // picked-up quest items
+    var below = level.ground || null; // upstairs: the settlement below, seen out of the windows
     if (level.fog) {
       this.visible = Sight.forPlayer(level, p.getX(), p.getY());
       for (var key in this.visible) {
         if (level.cells[key]) { level.memory[key] = this._look(key); }
+        else if (below) { var seen = Floors.belowLook(level, key); if (seen) { level.seen[key] = seen; } }
       }
     } else {
       this.visible = null;
     }
     var borders = this.showBorders && level === this.overworld && level.owner;
     var self = this;
+    // Lamplight from windows after dark (src/game/Floors.js).
+    var glow = light && light[0] + light[1] + light[2] < 640 ? Floors.lamps(below || level) : null;
     var draw = function (x, y, ch, fg, bg, indoor) {
       var sx = x - cam[0], sy = y - cam[1];
       if (sx < 0 || sy < 0 || sx >= z[0] || sy >= z[1]) { return; }
-      if (light && !indoor) { fg = self._lit(fg, light, lightKey); bg = self._lit(bg, light, lightKey); }
+      if (light && !indoor) {
+        var gs = glow && glow[x + "," + y];
+        if (gs) {
+          var gl = Floors.glowLight(light, Math.round(gs * 10) / 10), gk = gl.join(",") + "|";
+          fg = self._lit(fg, gl, gk); bg = self._lit(bg, gl, gk);
+        } else { fg = self._lit(fg, light, lightKey); bg = self._lit(bg, light, lightKey); }
+      }
       self.display.draw(sx, sy, ch, fg, bg);
     };
 
@@ -453,7 +541,13 @@ var Game = {
         var k = x + "," + y;
         var look;
         if (level.fog) {
-          if (!level.memory[k]) { continue; }
+          if (!level.memory[k]) {
+            if (below && !level.cells[k]) {
+              var bl = this.visible[k] ? Floors.belowLook(level, k) : level.seen[k] ? Sight.dim(level.seen[k]) : null;
+              if (bl) { draw(x, y, bl.ch, bl.fg, bl.bg, bl.indoor); }
+            }
+            continue;
+          }
           look = this.visible[k] ? level.memory[k] : Sight.dim(level.memory[k]);
           if (borders) { look = this._borderLook(level, x, y, look); }
         } else {
@@ -486,6 +580,20 @@ var Game = {
       }
     }
 
+    // Your parked caravans and anchored ships (and in town, at the stables and the berths).
+    Vehicles.draw(level, draw);
+    Estate.draw(level, draw); // your merchant caravans out on the roads
+
+    // Upstairs: the people down below, where you can see them (not under a roof).
+    if (below && this.visible) {
+      below.beings.forEach(function (b) {
+        var bk = b.getX() + "," + b.getY();
+        if (!b.isAlive() || !this.visible[bk] || level.cells[bk] || Floors.roofed(level, bk)) { return; }
+        var bc = below.cells[bk];
+        draw(b.getX(), b.getY(), b.getChar(), b.getColor(), bc ? bc.bg : null, false);
+      }, this);
+    }
+
     // Beings on top: the player always, everyone else when in sight.
     var beings = [p].concat(level.beings || []);
     beings.forEach(function (b) {
@@ -496,5 +604,6 @@ var Game = {
       draw(b.getX(), b.getY(), b.getChar(), b.getColor(), cell ? cell.bg : null, cell && cell.indoor);
     }, this);
     UI.hud();
+    if (typeof MapUI !== "undefined") { MapUI.afterRender(); } // names over places
   }
 };

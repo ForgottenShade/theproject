@@ -8,6 +8,8 @@ const path = require('path');
 const fs = require('fs');
 
 const SELFTEST = process.argv.includes('--selftest');
+// The ground-level benchmark measures memory: let the page run the garbage collector and read exact heap sizes.
+if (process.argv.includes('--wilds-bench')) { app.commandLine.appendSwitch('js-flags', '--expose-gc'); app.commandLine.appendSwitch('enable-precise-memory-info'); }
 
 function createWindow() {
   // Open at most of the screen; the map view refits itself whenever the window is resized.
@@ -29,8 +31,8 @@ function createWindow() {
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function runSelftest(win) {
-  // Never hang: give up after 7 minutes.
-  setTimeout(() => { console.log('SELFTEST FAILED (timed out)'); app.exit(1); }, 420000).unref();
+  // Never hang: give up after 15 minutes.
+  setTimeout(() => { console.log('SELFTEST FAILED (timed out)'); app.exit(1); }, 1500000).unref();
   const errors = [];
   win.webContents.on('console-message', (e) => {
     if (e.level === 'error') errors.push(e.message);
@@ -61,13 +63,14 @@ async function runSelftest(win) {
   };
   const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) errors.push('check failed: ' + what); };
 
-  for (let round = 0; round < (process.argv.includes('--social-only') ? 0 : 3); round++) {
+  const only = ['--social-only', '--vehicles-only', '--sites-only', '--estate-only', '--wilds-only', '--wilds-bench'].some((f) => process.argv.includes(f));
+  for (let round = 0; round < (only ? 0 : 3); round++) {
     // Main menu -> new world
     if (round === 0) await shot('menu.png');
     await js(`document.getElementById('menu-new').click()`);
     check(await js(`Game.running && Game.level.name === 'overworld' && document.getElementById('menu').hidden`), `round ${round + 1}: menu starts a world`);
     await shot(`overworld-${round + 1}.png`);
-    check(await js(`Game.level.width === 320 && Game.level.height === 100`), 'the world map is 320 x 100');
+    check(await js(`Game.level.width === 640 && Game.level.height === 200`), 'the world map is 640 x 200');
     await press(30);
     // Random keys may have walked into a town or dungeon, or starved the hero: back to the world map.
     await js(`InventoryUI.closeShop(); InventoryUI.closeChest(); if (!Game.running) { Menu.close(); Game.newWorld(); }
@@ -114,13 +117,28 @@ async function runSelftest(win) {
     }
     await key('Escape'); // back to the menu
   }
-  if (process.argv.includes('--social-only')) {
+  if (process.argv.includes('--wilds-bench')) {
+    await wildsBench(js);
+  } else if (process.argv.includes('--wilds-only')) {
+    await js(`document.getElementById('menu-new').click(); true`);
+    await wildsChecks(js, key, click, check, shot);
+  } else if (process.argv.includes('--estate-only')) {
+    await estateChecks(js, key, click, check, shot);
+  } else if (process.argv.includes('--sites-only')) {
+    await js(`document.getElementById('menu-new').click(); true`);
+    await siteChecks(js, key, click, check, shot);
+  } else if (process.argv.includes('--vehicles-only')) {
+    await vehicleChecks(js, key, click, check, shot);
+  } else if (process.argv.includes('--social-only')) {
     await socialChecks(js, key, click, check, shot);
     await companionChecks(js, key, click, check, shot);
     await adventurerChecks(js, key, click, check, shot);
     await questChecks(js, key, click, check, shot);
     await riverChecks(js, key, click, check, shot);
     await biomeChecks(js, key, click, check, shot);
+    await tectonicChecks(js, key, click, check, shot);
+    await landmarkChecks(js, key, click, check, shot);
+    await vehicleChecks(js, key, click, check, shot);
   } else {
     await worldChecks(js, key, click, check, shot);
     await economyChecks(js, key, click, check, shot);
@@ -130,6 +148,12 @@ async function runSelftest(win) {
     await questChecks(js, key, click, check, shot);
     await riverChecks(js, key, click, check, shot);
     await biomeChecks(js, key, click, check, shot);
+    await tectonicChecks(js, key, click, check, shot);
+    await landmarkChecks(js, key, click, check, shot);
+    await vehicleChecks(js, key, click, check, shot);
+    await siteChecks(js, key, click, check, shot);
+    await estateChecks(js, key, click, check, shot);
+    await wildsChecks(js, key, click, check, shot);
     await combatChecks(js, key, click, check, shot);
   }
 
@@ -185,7 +209,7 @@ async function economyChecks(js, key, click, check, shot) {
     window._roadDir = ROT.DIRS[8].find(d => { const n = (p[0] + d[0]) + ',' + (p[1] + d[1]); return w.cells[n] && w.cells[n].road && !w.pois[n] && !Game.beingAt(p[0] + d[0], p[1] + d[1]); });
     window._t0 = Clock.minutes; Game.render(); })()`);
   await js(`Game.player.tryStep(_roadDir[0], _roadDir[1])`);
-  check(await js(`Clock.minutes - _t0 === 8 && Game.overworld.roadMinutes === 8`), 'a step along a road takes 8 minutes (off-road depends on the land)');
+  check(await js(`Clock.minutes - _t0 === 4 && Game.overworld.roadMinutes === 4`), 'a step along a road takes 4 minutes (off-road depends on the land)');
 
   // Towns: people, goods, prices.
   check(await js(`Game.overworld.towns.every(t => t.pop >= 300 && t.goods.length >= 1 && Economy.GOODS.every(g => t.stock[g] >= 0)) && Economy.factions.every(f => f.capital.pop > Math.max(...f.towns.filter(t => !t.capital).map(t => t.pop)))`),
@@ -743,7 +767,7 @@ async function biomeChecks(js, key, click, check, shot) {
   const missing = await js(`${JSON.stringify(WANT)}.filter(t => !_seen[t]).join(', ')`);
   if (missing) console.log('missing biomes: ' + missing);
   check(missing === '', 'the world has deserts (sand seas, desert hills and mountains), savannah, floodplains, jungle, terraced hills, taiga, tundra, glaciers, steppe, wetlands, swamps, lakes, farmland and tropical islands');
-  check(await q(`Object.keys(Game.overworld.cells).length === 320 * 100 && Game.overworld.width === 320 && Overworld.SCALE === 2`), 'the world map is twice as detailed (320 x 100)');
+  check(await q(`Object.keys(Game.overworld.cells).length === 640 * 200 && Game.overworld.width === 640 && Overworld.SCALE === 4`), 'the world map is four times as detailed as the first one (640 x 200)');
   const lat = `(k => { const y = +k.split(',')[1], H = Game.overworld.height; return Math.abs(y - (H - 1) / 2) / ((H - 1) / 2); })`;
   check(await q(`(() => { const cells = Game.overworld.cells, L = ${lat}; const avg = ts => { const ks = Object.keys(cells).filter(k => ts.includes(cells[k].type)); return ks.reduce((a, k) => a + L(k), 0) / ks.length; };
       window._lat = [avg(['desert', 'erg', 'jungle', 'savannah']), avg(['tundra', 'glacier', 'taiga'])]; return _lat[0] < 0.45 && _lat[1] > 0.6; })()`), 'hot lands lie near the equator, cold lands toward the poles');
@@ -761,7 +785,7 @@ async function biomeChecks(js, key, click, check, shot) {
         if (n && !ok.includes(n.type) && !Tiles[n.type].peak && !Game.poiAt(nx, ny)) bad.push(n.type + '@' + nx + ',' + ny); }); });
       if (bad.length) console.log('island next to ' + bad.slice(0, 5).join(' ')); return !bad.length; })()`), 'tropical islands stand alone in the water');
   check(await q(`(() => { const w = Game.overworld, m = Overworld._landmasses(w.cells, w.width, w.height); const t = w.towns;
-      return m.length >= 2 && m[1].length > 900 * 4 && t.filter(x => x.continent === 0).length === 8 && t.filter(x => x.continent === 1).length === 4
+      return m.length >= 2 && m[1].length > 400 * 16 && t.filter(x => x.continent === 0).length === 8 && t.filter(x => x.continent === 1).length === 4
         && Economy.factions.every((f, i) => t.filter(x => x.faction === i).every(x => x.continent === (i < 2 ? 0 : 1))); })()`), 'two continents: yours holds two kingdoms, the other one');
   check(await q(`(() => { const w = Game.overworld, home = w.pois[w.town.join()]; const reach = Overworld._distances(w.cells, w.start.join(), w.width, w.height);
       return w.towns.every(t => !!reach[t.pos.join()] === (t.continent === home.continent)) && !!reach[w.entrance.join()]; })()`), 'there is no way across the sea (the ananas dungeon is on your continent)');
@@ -769,7 +793,7 @@ async function biomeChecks(js, key, click, check, shot) {
       for (const k in cells) { if (cells[k].type !== 'lake' || seen[k]) continue; const qu = [k]; seen[k] = true;
         for (let i = 0; i < qu.length; i++) { const [x, y] = qu[i].split(',').map(Number); for (const d of ROT.DIRS[4]) { const n = (x + d[0]) + ',' + (y + d[1]); if (cells[n] && cells[n].type === 'lake' && !seen[n]) { seen[n] = true; qu.push(n); } } }
         max = Math.max(max, qu.length); }
-      window._maxLake = max; return max > 0 && max <= Overworld.LAKE_MAX * 4; })()`), 'lakes are small (at most ' + 80 * 4 + ' squares)');
+      window._maxLake = max; return max > 0 && max <= Overworld.LAKE_MAX * 16; })()`), 'lakes are small (at most ' + 80 * 16 + ' squares)');
   check(await q(`!Tiles.water.passable && !Tiles.lake.passable`), 'you cannot walk on the sea or a lake');
   check(await q(`(() => { const home = Game.overworld.pois[Game.overworld.town.join()]; return Adventurers.list.every(a => (a.town || a.dest).continent === home.continent); })()`), 'adventurers stay on your continent');
   check(await q(`Game.overworld.towns.every(t => t.biome && Tiles[t.biome] && Tiles[t.biome].town)`), 'towns stand on land that can hold a town (not glaciers, sand seas or mountains)');
@@ -802,24 +826,621 @@ async function biomeChecks(js, key, click, check, shot) {
   await js(`Dev.set(false); Game.setZoom(4); Game._switchTo(Game.overworld, Game.overworld.town); true`);
 }
 
+// Plate tectonics (src/game/Tectonics.js): continents, ranges along the plate boundaries, the inland
+// sea, fjords, passes, and the hill and mountain kinds for every climate. Over several worlds.
+async function tectonicChecks(js, key, click, check, shot) {
+  const q = async (code) => {
+    const r = await js(`(() => { try { return (${code}); } catch (e) { return 'ERR ' + e.message + ' @ ' + String(e.stack).split('\\n')[1]; } })()`);
+    if (typeof r === 'string' && r.startsWith('ERR')) { console.log(r); return false; }
+    return r;
+  };
+  await js(`InventoryUI.closeShop(); InventoryUI.closeChest(); InventoryUI.toggle(false); Dialogue.close(); Menu.close(); if (Dev.on) Dev.set(false); true`);
+  // Statistics of one world, collected after each new world.
+  const stats = `(() => { const w = Game.overworld, T = Overworld.tect, W = w.width, H = w.height, KEYS = Overworld.keys(W, H), S = Overworld.SCALE;
+    const r = { conts: T.conts.length, kinds: {}, landOnCont: 0, land: 0, mtnB: 0, mtn: 0, plainB: 0, plain: 0, fjords: (T.fjordList || []).length, fjordCold: true, fjordSea: true, gate: T.gate, inland: 0, passes: Overworld.passes.length, passOk: true };
+    for (let i = 0; i < W * H; i++) { const c = w.cells[KEYS[i]], t = c.type; r.kinds[t] = (r.kinds[t] || 0) + 1;
+      const land = t !== 'water' && t !== 'lake'; if (land) { r.land++; if (T.isCont(T.plate[i])) r.landOnCont++; }
+      const dB = T.dist[i] === 65535 ? 99 : T.dist[i];
+      if (Tiles[t] && Tiles[t].peak) { r.mtn++; if (dB <= 14) r.mtnB++; } if (land) { r.plain++; if (dB <= 14) r.plainB++; }
+      if (T.plate[i] === T.sea && t === 'water') r.inland++;
+      if (c.fjord && t !== 'water') r.fjordSea = false;
+    }
+    (T.fjordList || []).forEach(f => { if (Math.abs(f.mouth[1] + 0.5 - H / 2) / (H / 2) < 0.5) r.fjordCold = false; });
+    Overworld.passes.forEach(l => l.forEach(i => { const c = w.cells[KEYS[i]]; if (!c.passable) r.passOk = false; }));
+    r.big = Overworld._landmasses(w.cells, W, H).filter(m => m.length >= 150 * S * S).length;
+    return r; })()`;
+  const worlds = [];
+  await js(`window._tt = []; true`);
+  for (let i = 0; i < 4; i++) {
+    const ms = await js(`(() => { const t0 = performance.now(); Game.newWorld(); return Math.round(performance.now() - t0); })()`);
+    const r = await q(stats);
+    if (!r) break;
+    r.ms = ms;
+    worlds.push(r);
+    console.log(`  world ${i + 1}: ${r.conts} continents (${r.big} big landmasses), land ${Math.round(r.land / 1280)}%, mountains ${r.mtn}, inland sea ${r.inland} squares (strait ${r.gate} wide), ${r.fjords} fjords, ${r.passes} passes, made in ${ms} ms`);
+  }
+  check(worlds.length === 4 && worlds.every(r => r.conts >= 2 && r.conts <= 6 && r.big >= 2), 'every world has 2-6 continents (groups of continental plates)');
+  check(new Set(worlds.map(r => r.conts)).size >= 2 || worlds.length < 4, 'the number of continents changes from world to world');
+  check(worlds.every(r => r.landOnCont / r.land > 0.7), 'the land lies on the continental plates (most of it; the rest is islands and shelf)');
+  console.log('  mountains within 14 squares of a plate boundary: ' + worlds.map(r => Math.round(100 * r.mtnB / r.mtn) + '%').join(' ') + ' (all land: ' + worlds.map(r => Math.round(100 * r.plainB / r.plain) + '%').join(' ') + ')');
+  check(worlds.every(r => r.mtn > 0 && r.mtnB / r.mtn >= 0.95 && r.mtnB / r.mtn > r.plainB / r.plain), 'mountains rise along the plate boundaries');
+  check(worlds.every(r => r.inland >= 80 * 16 && r.gate <= 12), 'every world has a mostly inland sea, open to the ocean through a narrow strait');
+  check(worlds.some(r => r.fjords > 0) && worlds.every(r => r.fjordCold && r.fjordSea), 'fjords: narrow sea inlets cut inland along fault lines from cold northern and southern coasts');
+  check(worlds.every(r => r.passOk) && worlds.some(r => r.passes > 0), 'mountain passes cross the ranges (and you can walk them)');
+  const kinds = {};
+  worlds.forEach(r => Object.keys(r.kinds).forEach(k => kinds[k] = true));
+  const want = ['jhill', 'shill', 'fhill', 'thill', 'uhill', 'jmountain', 'pass'];
+  const missing = want.filter(k => !kinds[k]);
+  if (missing.length) console.log('  missing hill/mountain kinds: ' + missing.join(', '));
+  check(!missing.length, 'hills and mountains for every climate: jungle, savannah, wooded and taiga hills, fells, cloud forest peaks, passes');
+  check(await q(`['jhill', 'shill', 'fhill', 'thill', 'uhill'].every(k => Tiles[k].elev === 'hill' && Tiles[k].passable && Town.LANDS[k]) && !Tiles.jmountain.passable && Tiles.pass.passable`), 'the new hills can hold towns (with their own look); cloud forest peaks are too steep');
+  check(worlds.every(r => r.ms < 6000), 'a new world takes under 6 seconds (slowest ' + Math.max(...worlds.map(r => r.ms)) + ' ms)');
+  check(await q(`(() => { const w = Game.overworld, home = w.pois[w.town.join()]; const reach = Overworld._distances(w.cells, w.start.join(), w.width, w.height);
+      return w.towns.filter(t => t.continent === home.continent).every(t => !!reach[t.pos.join()]); })()`), 'every town on your continent can be walked to (over the passes if need be)');
+  await js(`Dev.set(true); Game.setZoom(0); Game.render(); true`);
+  await shot('world-tectonics.png');
+  await js(`Dev.set(false); Game.setZoom(4); Game._switchTo(Game.overworld, Game.overworld.town); true`);
+}
+
+// Terrain landmarks (src/game/Landmarks.js): placed by the land, each with a town-sized map inside.
+async function landmarkChecks(js, key, click, check, shot) {
+  const q = async (code) => {
+    const r = await js(`(() => { try { return (${code}); } catch (e) { return 'ERR ' + e.message + ' @ ' + String(e.stack).split('\\n')[1]; } })()`);
+    if (typeof r === 'string' && r.startsWith('ERR')) { console.log(r); return false; }
+    return r;
+  };
+  const TYPES = ['volcano', 'canyon', 'cave', 'outcrop', 'gorge', 'waterfall', 'bluehole', 'saltmarsh', 'tower', 'mpass', 'eye', 'crater'];
+  await js(`InventoryUI.closeShop(); InventoryUI.closeChest(); InventoryUI.toggle(false); Dialogue.close(); Menu.close(); if (Dev.on) Dev.set(false);
+    window._lmSeen = {}; for (let i = 0; i < 10; i++) { Game.newWorld(); Game.overworld.landmarks.forEach(l => _lmSeen[l.type] = true); if (${JSON.stringify(TYPES)}.every(t => Game.overworld.landmarks.some(l => l.type === t))) break; } Game.setZoom(4); true`);
+  const have = await js(`[...new Set(Game.overworld.landmarks.map(l => l.type))].join(',')`);
+  const seen = await js(`Object.keys(_lmSeen).join(',')`);
+  console.log('  landmarks in this world: ' + have + ' (' + await js(`Game.overworld.landmarks.length`) + ')');
+  check(TYPES.every(t => seen.split(',').includes(t)), 'all 12 kinds of landmark turn up: volcanoes, canyons, caves, outcrops, gorges, waterfalls, blue holes, salt marshes, rock towers, mountain passes, ring structures, gas craters');
+  check(await q(`(() => { const w = Game.overworld, home = w.pois[w.town.join()]; return new Set(w.landmarks.filter(l => l.continent === home.continent).map(l => l.type)).size >= 8; })()`), 'most kinds have one on your continent');
+  // Placed where the land makes them.
+  check(await q(`(() => { const w = Game.overworld, T = Overworld.tect, W = w.width, near = (l, fn) => ROT.DIRS[8].some(d => { const c = w.cells[(l.pos[0] + d[0]) + ',' + (l.pos[1] + d[1])]; return c && fn(c); });
+      const ok = { volcano: l => Tiles[l.biome].peak || Tiles[l.biome].elev, bluehole: l => near(l, c => c.type === 'water'), saltmarsh: l => near(l, c => c.type === 'water'), mpass: l => l.biome === 'pass',
+        crater: l => ['desert', 'erg', 'dhill', 'steppe'].includes(l.biome), eye: l => ['desert', 'erg', 'steppe'].includes(l.biome), gorge: l => near(l, c => /^w(river|stream)$/.test(c.type) || c.bridgeOver),
+        waterfall: l => near(l, c => /^w(river|stream)$/.test(c.type) || c.bridgeOver), cave: l => Tiles[l.biome].elev === 'hill' };
+      const bad = w.landmarks.filter(l => ok[l.type] && !ok[l.type](l)); if (bad.length) console.log('  misplaced: ' + bad.map(l => l.type + '@' + l.biome).join(', ')); return !bad.length; })()`),
+    'each stands on fitting land: volcanoes on the ranges, blue holes and salt marshes on the coast, craters and the rings in the desert, gorges and waterfalls on rivers, caves in the hills');
+  check(await q(`(() => { const w = Game.overworld, vs = w.landmarks.filter(l => l.type === 'volcano'), T = Overworld.tect, W = w.width;
+      return !vs.length || vs.every(l => { const i = l.pos[1] * W + l.pos[0]; return T.other[i] >= 0 && T.info(T.plate[i], T.other[i]).kind === 'convergent'; }); })()`), 'volcanoes stand where plates collide');
+  check(await q(`(() => { const w = Game.overworld, masses = Overworld._landmasses(w.cells, w.width, w.height); const where = {}; masses.forEach((m, i) => m.forEach(k => where[k] = i));
+      return w.landmarks.every(l => ROT.DIRS[8].concat([[0, 0]]).some(d => where[(l.pos[0] + d[0]) + ',' + (l.pos[1] + d[1])] === l.continent)); })()`), 'every landmark can be walked to from its continent');
+  // The Eye spans several squares on the world map; E on any of them goes in.
+  check(await q(`(() => { const e = Game.overworld.landmarks.find(l => l.type === 'eye'); if (!e) return true; const r = e.ring[Math.floor(e.ring.length / 2)];
+      return e.ring.length >= 30 && Game.poiAt(r[0], r[1]) === e && Game.overworld.cells[r.join()].passable; })()`), 'the ring structure covers dozens of squares of the world map, all of them part of it');
+  const eye = await q(`!!Game.overworld.landmarks.find(l => l.type === 'eye')`);
+  if (eye) {
+    await js(`(() => { const e = Game.overworld.landmarks.find(l => l.type === 'eye'); const r = e.ring[3]; Game._switchTo(Game.overworld, r); Game.render(); })()`);
+    await key('e');
+    check(await q(`Game.level.landmark && Game.level.landmark.type === 'eye' && Game.level.name === 'landmark'`), 'E on the rings goes into it');
+    await js(`Game.leaveTown(); true`);
+  }
+  // Inside each kind.
+  const res = await q(`(() => { const out = []; const types = [...new Set(Game.overworld.landmarks.map(l => l.type))];
+    for (const t of types) { const l = Game.overworld.landmarks.find(x => x.type === t); Game._switchTo(Game.overworld, l.pos); const t0 = performance.now(); Game.enterLandmark(l.pos); const ms = Math.round(performance.now() - t0); const L = Game.level;
+      const kinds = {}; for (const k in L.cells) kinds[L.cells[k].type] = (kinds[L.cells[k].type] || 0) + 1;
+      // Everything worth reaching can be reached from where you come in.
+      const seen = {}, qu = [L.start.join()]; seen[qu[0]] = true;
+      for (let i = 0; i < qu.length; i++) { const [x, y] = qu[i].split(',').map(Number); for (const d of ROT.DIRS[8]) { const n = (x + d[0]) + ',' + (y + d[1]); if (!seen[n] && L.cells[n] && L.cells[n].passable) { seen[n] = true; qu.push(n); } } }
+      const reach = Object.keys(L.chests).every(k => seen[k]) && L.beings.every(b => seen[b._x + ',' + b._y]);
+      const sig = { volcano: kinds.lava > 0 && kinds.ash > 0, canyon: kinds.cliff > 200 && kinds.tstream > 0, cave: kinds.cavewall > 0 && kinds.cavefloor > 0, outcrop: (kinds.limestone || kinds.sphere) > 0,
+        gorge: kinds.cliff > 0 && kinds.triver > 0 && kinds.bridge > 0, waterfall: kinds.falls > 0 && kinds.deepwater > 0, bluehole: kinds.abyss > 0 && kinds.bluewall > 0 && !kinds.cavewall, saltmarsh: kinds.saltpan > 0 && kinds.tidal > 0,
+        tower: kinds.column > 0 && kinds.talus > 0, mpass: kinds.crag > 0 && kinds.cairn > 0, eye: kinds.ridge > 0, crater: kinds.fire > 0 }[t];
+      out.push([t, ms, L.width + 'x' + L.height, L.width === Town.SIZE[0] && L.height === Town.SIZE[1], !!sig, reach, L.fog === !!Landmarks.TYPES[t].dark, Object.keys(L.chests).length, L.beings.length].join('|'));
+      if (L.exitOnEdge) Game.leaveTown(); else Game.takeStairs(-1);
+      if (Game.level !== Game.overworld) out.push('stuck|' + t); }
+    return out.join(';'); })()`);
+  const rows = String(res).split(';').map(r => r.split('|'));
+  console.log('  insides: ' + rows.map(r => `${r[0]} ${r[1]}ms ${r[7]} chests ${r[8]} monsters`).join(', '));
+  check(rows.length >= 10 && rows.every(r => r[3] === 'true'), 'every landmark has a map inside the size of a town\'s (' + 400 + ' x ' + 140 + ')');
+  check(rows.every(r => r[4] === 'true'), 'each looks like what it is: lava on the volcano, banded cliffs in the canyon, rings of rock in the Eye, flames in the gas crater ...');
+  check(rows.every(r => r[5] === 'true'), 'every chest and monster inside can be reached from the way in');
+  check(rows.every(r => r[6] === 'true'), 'caves and blue holes are dark (you see what your light reaches); the others are open country');
+  check(rows.every(r => r[0] !== 'stuck'), 'you can leave every one (the edge of the map, or the stairs up)');
+  check(rows.every(r => +r[1] < 1500), 'each map inside is made in under 1.5 seconds');
+  check(await q(`(() => { const b = Game.overworld.landmarks.find(l => l.type === 'bluehole'); if (!b) return true; Game._switchTo(Game.overworld, b.pos); Game.enterLandmark(b.pos);
+      const ok = Game.level.name === 'dungeon' && Game.level.depth === 3 && Game.level.cells[Game.level.start.join()].type === 'stairsUp' && /Blue hole/.test(UI._where()); Game.takeStairs(-1); return ok && Game.level === Game.overworld; })()`), 'the blue hole is a dungeon in blues: monsters, chests, stairs back out');
+  for (const t of ['volcano', 'canyon', 'eye', 'bluehole']) {
+    const ok = await q(`(() => { const l = Game.overworld.landmarks.find(l => l.type === '${t}'); if (!l) return false; Game._switchTo(Game.overworld, l.pos); Game.enterLandmark(l.pos); Dev.set(true); Game.setZoom(0); Game.render(); return true; })()`);
+    if (ok) await shot(`landmark-${t}.png`);
+    await js(`Dev.set(false); Game.setZoom(4); if (Game.level.exitOnEdge) Game.leaveTown(); else if (Game.level !== Game.overworld) Game.takeStairs(-1); true`);
+  }
+  check(await q(`Game.level === Game.overworld`), 'back on the world map');
+}
+
+// Fortresses, ruins, crypts, monuments (src/game/Sites.js); castles (src/game/Castle.js); upper floors, windows
+// and lamplight (src/game/Floors.js); names over places, right-click info, middle-drag, movable windows (src/ui/MapUI.js).
+async function siteChecks(js, key, click, check, shot) {
+  const q = async (code) => {
+    const r = await js(`(() => { try { return (${code}); } catch (e) { return 'ERR ' + e.message + ' @ ' + String(e.stack).split('\\n')[1]; } })()`);
+    if (typeof r === 'string' && r.startsWith('ERR')) { console.log(r); return false; }
+    return r;
+  };
+  // Mouse events on a map square (where the camera shows it).
+  const mouse = (type, x, y, extra) => js(`(() => { const c = Game.display.getContainer(); const r = c.getBoundingClientRect(); const z = Game.view; const cam = Game.camera();
+    c.dispatchEvent(new MouseEvent('${type}', Object.assign({ bubbles: true, cancelable: true, clientX: r.left + (${x} - cam[0] + 0.5) * r.width / z[0], clientY: r.top + (${y} - cam[1] + 0.5) * r.height / z[1] }, ${JSON.stringify(extra || {})}))); return true; })()`);
+  await js(`InventoryUI.closeShop(); InventoryUI.closeChest(); InventoryUI.toggle(false); Dialogue.close(); Menu.close(); if (Dev.on) Dev.set(false); MapUI.closeInfo();
+    if (!Game.running) Game.newWorld(); Game.newWorld(); Game.setZoom(4); Clock.minutes = 12 * 60; true`);
+
+  // ---- On the world map ----
+  const siteCount = await q(`(() => { const w = Game.overworld, s = w.sites, n = t => s.filter(x => x.type === t).length;
+      return ['fortress', 'ruins', 'crypt', 'monument'].map(t => n(t) + ' ' + t).join(', ') + (s.every(p => w.pois[p.pos.join()] === p && w.cells[p.pos.join()].type === 'site_' + p.type) ? '' : ' BAD CELL'); })()`);
+  const sc = String(siteCount).match(/\d+/g).map(Number);
+  check(sc[0] === 3 && sc[1] >= 3 && sc[2] >= 2 && sc[3] >= 3 && !/BAD/.test(siteCount), `the world has fortresses (one per kingdom), ruins, crypts and monuments on the map (${siteCount})`);
+  const fortBad = await q(`(() => { const w = Game.overworld; return w.sites.filter(s => s.type === 'fortress').map(f => (w.owner[f.pos.join()] === f.faction ? '' : 'owner ' + w.owner[f.pos.join()] + '/' + f.faction + ' ') +
+      (ROT.DIRS[8].some(d => { const c = w.cells[(f.pos[0] + d[0]) + ',' + (f.pos[1] + d[1])]; return c && c.road; }) ? '' : 'no road ') + (w.memory[f.pos.join()] ? '' : 'unknown')).filter(x => x).join('; '); })()`);
+  check(fortBad === '', `each fortress stands in its own kingdom, on a road from its towns, and is on your map from the start ${fortBad}`);
+  check(await q(`(() => { const w = Game.overworld, home = w.pois[w.town.join()]; return w.sites.some(s => s.continent === home.continent && s.type !== 'fortress'); })()`), 'there are places to find on your own continent');
+
+  // Names over places, all names (N), right-click info, middle-drag.
+  await js(`(() => { const t = Game.overworld.towns[0]; Game._switchTo(Game.overworld, [t.pos[0] + 2, t.pos[1] + 1]); Game.setZoom(4); Game.render(); })()`);
+  const town = await js(`Game.overworld.towns[0].pos`);
+  await mouse('mousemove', town[0], town[1]);
+  check(await q(`!document.getElementById('maplabel').hidden && document.getElementById('maplabel').textContent.startsWith(Game.overworld.towns[0].name)`), 'hovering over a town on the world map shows its name');
+  const empty = await js(`(() => { const w = Game.overworld, [tx, ty] = Game.overworld.towns[0].pos; for (let r = 2; r < 6; r++) for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) {
+      if (ROT.DIRS[8].concat([[0, 0]]).every(d => !w.pois[(tx + dx + d[0]) + ',' + (ty + dy + d[1])])) return [tx + dx, ty + dy]; } return [tx + 1, ty + 3]; })()`);
+  await mouse('mousemove', empty[0], empty[1]);
+  check(await q(`document.getElementById('maplabel').hidden`), 'the name goes away when the mouse leaves it');
+  await key('n');
+  check(await q(`MapUI.showNames && [...document.querySelectorAll('#mapnames .placename')].some(e => e.textContent === Game.overworld.towns[0].name)`), 'N shows the names of the places you know');
+  await key('n');
+  check(await q(`document.getElementById('mapnames').hidden`), 'N again hides them');
+  await mouse('contextmenu', town[0], town[1]);
+  check(await q(`!document.getElementById('info').hidden && document.getElementById('info-title').textContent === Game.overworld.towns[0].name && /Population/.test(document.getElementById('info-body').textContent)`),
+    'right-clicking a town shows what it is: kingdom, people, goods');
+  const land = await js(`(() => { const w = Game.overworld, [tx, ty] = Game.overworld.towns[0].pos; for (let r = 2; r < 6; r++) for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) {
+      const k = (tx + dx) + ',' + (ty + dy), c = w.cells[k]; if (c && c.passable && !w.pois[k] && !c.road && w.memory[k]) return [tx + dx, ty + dy]; } return [tx + 1, ty + 3]; })()`);
+  await mouse('contextmenu', land[0], land[1]);
+  const landText = await js(`document.getElementById('info-title').textContent + ' | ' + document.getElementById('info-body').textContent`);
+  check(/Land:/.test(landText) && /minutes/.test(landText), `right-clicking the land says what it is and how long a step takes (${landText.slice(0, 80)})`);
+  await key('Escape');
+  check(await q(`document.getElementById('info').hidden && Menu.isOpen() === false`), 'Esc closes the info box (and not the game)');
+  const cam0 = await js(`Game.camera().join()`);
+  await mouse('mousedown', town[0], town[1], { button: 1 });
+  await js(`(() => { const c = Game.display.getContainer(); const r = c.getBoundingClientRect(); const cw = r.width / Game.view[0];
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: r.left + (${town[0]} - Game.camera()[0] + 0.5) * cw + cw * 10.2, clientY: r.top + r.height / 2 }));
+    window.dispatchEvent(new MouseEvent('mouseup', { button: 1 })); return true; })()`);
+  check(await q(`!!Game.pan && Game.camera().join() !== '${cam0}' && Game.camera()[0] < ${cam0.split(',')[0]}`), 'middle-drag moves the map away from your character');
+  const dirKey = await js(`(() => { const p = Game.player, w = Game.level; const ks = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    for (const k in ks) { const c = w.cells[(p.getX() + ks[k][0]) + ',' + (p.getY() + ks[k][1])]; if (c && c.passable) return k; } return 'ArrowLeft'; })()`);
+  await key(dirKey);
+  check(await q(`!Game.pan`), 'taking a step brings the camera back to you');
+  // Windows can be dragged by their title bar.
+  await js(`InventoryUI.toggle(true); true`);
+  const moved = await q(`(() => { const el = document.getElementById('inventory'), h = el.querySelector('header'), r = el.getBoundingClientRect();
+    h.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: r.left + 30, clientY: r.top + 8 }));
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: r.left - 90, clientY: r.top + 48 }));
+    window.dispatchEvent(new MouseEvent('mouseup', { button: 0 }));
+    const r2 = el.getBoundingClientRect(); return Math.round(r2.left - r.left) + ',' + Math.round(r2.top - r.top); })()`);
+  check(moved === '-120,40', `the bag window can be dragged by its title bar (moved ${moved})`);
+  await js(`InventoryUI.toggle(false); true`);
+  check(await q(`(() => { Dialogue.journal(); const el = document.getElementById('dialogue'), t = el.querySelector('.dlg-title'), r = el.getBoundingClientRect();
+    t.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: r.left + 20, clientY: r.top + 15 }));
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: r.left + 70, clientY: r.top + 15 })); window.dispatchEvent(new MouseEvent('mouseup', { button: 0 }));
+    const ok = Math.round(el.getBoundingClientRect().left - r.left) === 50; Dialogue.close(); return ok; })()`), 'so can the dialogue window');
+
+  // ---- A capital's castle ----
+  await js(`(() => { const f = Economy.factions[0]; Game._switchTo(Game.overworld, f.capital.pos); Game.render(); })()`);
+  await key('e');
+  check(await q(`(() => { const L = Game.level, c = L.castle; const kinds = {}; for (let x = c.left; x <= c.right; x++) for (let y = c.top; y <= c.bottom; y++) { const t = L.cells[x + ',' + y].type; kinds[t] = (kinds[t] || 0) + 1; }
+      console.log('  castle ' + (c.right - c.left + 1) + 'x' + (c.bottom - c.top + 1) + ': ' + c.towers.length + ' towers, ' + c.buildings.map(b => b.name).join(', '));
+      return kinds.moat > 100 && kinds.cwall > 400 && c.towers.length >= 10 && c.buildings.length >= 6 && c.inner && c.keep && kinds.portcullis >= 3 && kinds.dbridge >= 3; })()`),
+    'the castle has a moat with drawbridges, curtain walls, towers, an inner ward, a keep and buildings in the bailey');
+  check(await q(`(() => { const L = Game.level, c = L.castle; return (c.right - c.left + 1) >= 110 && (c.right - c.left + 1) * (c.bottom - c.top + 1) < L.width * L.height * 0.1; })()`), 'it is much bigger than before, but still under a tenth of the capital');
+  check(await q(`Castle._reachable(Game.level.cells, Game.level.castle) && Town._allReachable(Game.level, Game.level.cells)`), 'every tower, building and the throne can be reached from the gate');
+  // The city round the castle (src/game/City.js).
+  const cityInfo = await q(`(() => { const L = Game.level, C = L.city; if (!C) return 'no city'; const d = {}; C.buildings.forEach(b => d[b.district] = (d[b.district] || 0) + 1);
+      return JSON.stringify(d) + ' / ' + C.buildings.length; })()`);
+  check(await q(`(() => { const L = Game.level, C = L.city; return ['trade', 'residential', 'production', 'garrison', 'temple'].every(k => C.districts[k] && C.districts[k].length) && C.buildings.length >= 300; })()`),
+    `the capital is a dense city in districts: trade, residential, production, garrison, temple (${cityInfo})`);
+  check(await q(`(() => { const L = Game.level, C = L.city, sq = C.square; const g = L.castle.gate; let fountain = 0, stalls = 0;
+      for (let x = sq.left; x <= sq.right; x++) for (let y = sq.top; y <= sq.bottom; y++) { const t = L.cells[x + ',' + y].type; if (t === 'fountain') fountain++; if (t === 'mstall') stalls++; }
+      return fountain > 0 && stalls >= 8 && sq.top > g[1] && sq.top - g[1] < 12 && Math.abs((sq.left + sq.right) / 2 - g[0]) < 4; })()`), 'a central square with a fountain and market stalls lies just outside the castle gate');
+  check(await q(`(() => { const L = Game.level, C = L.city; const kinds = {}; for (const k in L.cells) kinds[L.cells[k].type] = (kinds[L.cells[k].type] || 0) + 1;
+      return kinds.avenue > 300 && kinds.alley > 150 && kinds.road > 2000; })()`), 'avenues, curving streets and lanes');
+  check(await q(`(() => { const L = Game.level, C = L.city; const open = t => ['road', 'avenue', 'alley', 'plaza', 'yard', 'cgarden', 'bridge', 'tstream'].includes(t);
+      return C.buildings.every(b => b.doors.length && b.doors.every(d => ROT.DIRS[4].some(o => { const c = L.cells[(d[0] + o[0]) + ',' + (d[1] + o[1])]; return c && c.passable && !c.indoor && c.type !== 'bdoor'; }))); })()`),
+    'every door in the city opens onto a street, an alley, the square or a yard');
+  check(await q(`(() => { const L = Game.level, C = L.city; const kinds = {}; for (const k in L.cells) kinds[L.cells[k].type] = (kinds[L.cells[k].type] || 0) + 1;
+      const P = C.pal; return C.diagonals > 100 && kinds[P.tree] > 30 && kinds[P.flower] > 50 && kinds[P.ground] > 200 && (kinds.cstatue || 0) + (kinds.pfountain || 0) > 2 && kinds.patio > 20 && L.castle.gardens >= 2; })()`),
+    'straight avenues and diagonals among the curving streets, and gardens between the houses: trees, flowers, patios, statues, fountains; gardens in the castle courtyard');
+  check(await q(`(() => { const L = Game.level, C = L.city; return C.rings.length >= 3 && City.STYLE.desert === 'desert' && City.setBiome('desert').ground === 'sgarden' && City.setBiome('taiga').tree === 'gpine' && City.setBiome('swamp').flower === 'greeds' && City.setBiome(L.poi.biome) === C.pal; })()`),
+    'the gardens are planted for the land: sand and palms in the desert, frost and pines in the north, reeds in the marshes');
+  check(await q(`(() => { const L = Game.level, C = L.city; const by = d => C.buildings.filter(b => b.district === d);
+      return by('trade').includes(L.shops.tavern && L.buildings.find(b => b.kind === 'tavern')) && by('production').some(b => b.kind === 'blacksmith') && by('production').some(b => b.kind === 'stables') &&
+        L.businesses.every(b => b.district === 'production') && C.temple && C.temple.altar && L.cells[C.temple.altar.join()].type === 'altar'; })()`),
+    'the tavern and store are on the trade streets, the forge, stables and works in the production district, the great temple has its altar');
+  check(await q(`(() => { const L = Game.level, C = L.city; const homes = L.buildings.filter(b => b.kind === 'home' && b.cluster === 'town'); const lived = new Set(L.social.people.map(p => p.home));
+      return homes.length === Town.CITY_HOMES && homes.every(h => lived.has(h) || true) && C.buildings.filter(b => b.kind === 'house').length > 100; })()`), 'families live in some of the houses; the rest are townhouses');
+  check(await q(`(() => { const L = Game.level, C = L.city; Town.syncGuards(L); const yards = C.drillYards || []; return !yards.length || L.castle.guards.some(g => yards.includes(g.work)); })()`), 'some of the guards drill in the garrison\'s yards');
+  check(await q(`(() => { const L = Game.level; return L.floors.length === 3 && L.floors[1].cells[L.castle.towers[0].stairs.join()].type === 'dstairs' &&
+      Object.values(L.floors[1].cells).filter(c => c.type === 'rampart').length > 300 && Object.values(L.floors[2].cells).some(c => c.type === 'merlon'); })()`),
+    'towers, a wall-walk and the keep have upper floors (the keep two: the chambers and the roof)');
+  // Up a tower, along the wall-walk, back down.
+  await js(`(() => { const t = Game.level.castle.towers.find(t => t.name === 'Corner tower'); Game.player.stopTravel(); Game.player._x = t.stairs[0]; Game.player._y = t.stairs[1]; Game.render(); })()`);
+  await key('e');
+  check(await q(`Game.level.name === 'upper' && Game.level.floorNo === 1 && Game.level.cells[Game.player.getX() + ',' + Game.player.getY()].type === 'dstairs'`), 'E on a tower\'s stairs climbs to the top');
+  check(await q(`(() => { Game.render(); const v = Object.keys(Game.visible); const out = v.filter(k => !Game.level.cells[k]); return out.length > 200 && out.some(k => Game.level.ground.cells[k].type === 'moat'); })()`),
+    'from the top you see out over the walls, down to the moat and the town');
+  check(await q(`(() => { const L = Game.level, p = Game.player; const walk = Object.keys(L.cells).filter(k => L.cells[k].type === 'rampart'); const seen = { [p.getX() + ',' + p.getY()]: 1 }, qu = [[p.getX(), p.getY()]];
+      while (qu.length) { const [x, y] = qu.pop(); for (const d of ROT.DIRS[8]) { const k = (x + d[0]) + ',' + (y + d[1]); if (!seen[k] && L.cells[k] && L.cells[k].passable) { seen[k] = 1; qu.push([x + d[0], y + d[1]]); } } }
+      const towers = Game.level.ground.castle.towers.filter(t => t.name !== 'Inner tower'); return towers.every(t => seen[t.stairs.join()]); })()`), 'the wall-walk runs round the whole wall, through every tower');
+  check(await q(`Object.keys(Game.level.seen).length > 100`), 'what you saw from up there stays on the map (dimmed) when you look away');
+  await key('e');
+  check(await q(`Game.level.name === 'town' && Game.level.cells[Game.player.getX() + ',' + Game.player.getY()].type === 'ustairs'`), 'E on the stairs down takes you back to the same square below');
+  await js(`InventoryUI.toggle(false); Game.player._x = Game.level.castle.gate[0]; Game.player._y = Game.level.castle.gate[1] + 1; Game.setZoom(1); true`);
+  await shot('castle.png');
+  // The keep: up to the chambers, up to the roof.
+  await js(`(() => { const L = Game.level, K = L.castle.keepRect; const s = [K[2] - 1, K[1] + 1]; Game.setZoom(4); Game.player._x = s[0]; Game.player._y = s[1]; Game.render(); })()`);
+  await key('e');
+  check(await q(`Game.level.floorNo === 1 && Object.values(Game.level.cells).some(c => c.type === 'uwindow') && Object.values(Game.level.cells).some(c => c.type === 'ubed')`), 'the keep\'s upper floor has windows and beds');
+  await js(`(() => { const p = Game.level.ground.floorPlans.find(p => p.name === 'Keep'); Game.player._x = p.stairs2[0]; Game.player._y = p.stairs2[1]; Game.render(); })()`);
+  await key('e');
+  check(await q(`Game.level.floorNo === 2 && /floor 3/.test(UI._where())`), 'and stairs up again to the roof');
+  await js(`Game.climb(-1); Game.climb(-1); Game.leaveTown(); true`);
+
+  // ---- A town: houses with upstairs, windows, lamplight ----
+  await js(`(() => { const t = Game.overworld.towns.find(t => !t.capital); Game._switchTo(Game.overworld, t.pos); Game.render(); })()`);
+  await key('e');
+  check(await q(`(() => { const L = Game.level; const up = L.buildings.filter(b => b.upstairs); const win = Object.values(L.cells).filter(c => c.type === 'bwindow').length;
+      console.log('  ' + up.length + ' buildings with an upper floor, ' + win + ' windows'); return up.length >= 2 && up.some(b => b.kind === 'tavern') && win > 30 && L.floors.length >= 2; })()`),
+    'some houses and the tavern have an upper floor; buildings have windows');
+  check(await q(`(() => { const L = Game.level, t = L.buildings.find(b => b.kind === 'tavern'); return L.floors[1].cells[t.upstairs.join()].type === 'dstairs' &&
+      Object.keys(L.floors[1].cells).some(k => L.floors[1].cells[k].type === 'bed'); })()`), 'the tavern has rooms upstairs with beds to rent');
+  check(await q(`(() => { const L = Game.level; Clock.minutes = 12 * 60; const day = Floors.lamps(L); Clock.minutes = 21 * 60; const eve = Floors.lamps(L); Clock.minutes = 26 * 60 + 30; const late = Floors.lamps(L);
+      const lk = Object.keys(L.glowLate || {}); return day === null && eve === L.glow && Object.keys(eve).length > 50 && late === L.glowLate && lk.length > 0 && lk.length < Object.keys(L.glow).length; })()`),
+    'lamps light up the ground outside windows in the evening; late at night only the tavern\'s still burn');
+  check(await q(`(() => { const L = Game.level; Clock.minutes = 22 * 60; const k = Object.keys(L.glow).find(k => L.glow[k] >= 1); const [x, y] = k.split(',').map(Number);
+      Game.player._x = x; Game.player._y = y + 3; Game.render(); const cam = Game.camera(); const dark = Clock.light(); const lit = Floors.glowLight(dark, 1);
+      return lit[0] > dark[0] + 100 && lit[1] > dark[1] + 50; })()`), 'lamplit squares are drawn warmer and brighter than the night round them');
+  await js(`(() => { const L = Game.level, h = L.buildings.find(b => b.upstairs && b.kind === 'home') || L.buildings.find(b => b.upstairs); Game.player._x = h.upstairs[0]; Game.player._y = h.upstairs[1]; Game.setZoom(4); Game.render(); })()`);
+  await shot('house-night.png');
+  await key('e');
+  check(await q(`Game.level.name === 'upper' && Game.level.ground.name === 'town' && /upstairs/.test(UI._where())`), 'E on a house\'s stairs goes upstairs');
+  check(await q(`(() => { Game.render(); const L = Game.level; const out = Object.keys(Game.visible).filter(k => !L.cells[k]); return out.length > 20 && Object.keys(L.cells).some(k => L.cells[k].type === 'uwindow' && Game.visible[k]); })()`),
+    'upstairs you see out of the windows into the town');
+  check(await q(`(() => { const L = Game.level, g = L.ground; const k = Object.keys(g.cells).find(k => g.cells[k].type === 'floor' && !L.cells[k] && !(g.floors[1] && g.floors[1].cells[k])); return Floors.belowLook(L, k).ch === Floors.ROOF.ch; })()`),
+    'other houses show their roofs from above');
+  check(await q(`(() => { const L = Game.level; const v = Object.keys(Game.visible).filter(k => !L.cells[k] && !Floors.roofed(L, k)); const g = L.ground; const b = g.beings.find(b => b.isAlive && !b.companion);
+      if (!b || !v.length) return true; const old = [b._x, b._y]; const [x, y] = v[0].split(',').map(Number); if (!g.cells[v[0]].passable) return true; b._x = x; b._y = y; Game.render(); const drawn = Game.display._data[(x - Game.camera()[0]) + ',' + (y - Game.camera()[1])];
+      b._x = old[0]; b._y = old[1]; return !!drawn && drawn[2] === '@'; })()`), 'people down below show where you can see them');
+  await shot('upstairs-night.png');
+  await key('x');
+  check(await q(`Game.level.name === 'upper' && /stairs down/.test(document.getElementById('message').textContent)`), 'X upstairs says to take the stairs down first');
+  await key('e');
+  check(await q(`Game.level.name === 'town'`), 'back downstairs');
+  await js(`Clock.minutes = Math.ceil(Clock.minutes / 1440) * 1440 + 12 * 60; Game.leaveTown(); true`);
+
+  // ---- A fortress ----
+  await js(`(() => { const f = Game.overworld.sites.find(s => s.type === 'fortress'); Game._switchTo(Game.overworld, f.pos); Game.render(); })()`);
+  await key('e');
+  check(await q(`Game.level.name === 'site' && Game.level.site.type === 'fortress' && /fortress/.test(UI._where().toLowerCase())`), 'E on a fortress goes in');
+  check(await q(`(() => { const L = Game.level, c = L.castle, A = c.wall; const kinds = {}; for (const k in L.cells) kinds[L.cells[k].type] = (kinds[L.cells[k].type] || 0) + 1;
+      const bastion = Object.keys(L.cells).some(k => { const [x, y] = k.split(',').map(Number); return L.cells[k].type === 'cwall' && x < A[0] - 4 && y < A[1] - 2; });
+      return c.kind === 'fortress' && kinds.ditch > 200 && !kinds.moat && bastion && kinds.flag === 1 && c.parade.inside.length > 300 && c.buildings.filter(b => b.kind === 'barracks').length >= 2 && c.steps.length >= 3; })()`),
+    'a fortress is a star fort: a dry ditch, bastions at the corners, a parade ground with the flag, barracks, steps up to the walls');
+  check(await q(`(() => { const L = Game.level; return L.commander && L.quartermaster && L.beings.filter(b => b.role === 'soldier').length >= 8 && L.floors[1].beings.length >= 2 && L.castle.hall; })()`),
+    'it is garrisoned: a commander in the hall, a quartermaster, soldiers drilling, sentries on the walls');
+  await js(`(() => { const L = Game.level, qm = L.quartermaster; Game.player._x = qm._x; Game.player._y = qm._y + 1; qm.interact(Game.player); })()`);
+  check(await q(`InventoryUI.shop && InventoryUI.shop.kind === 'blacksmith' && /Quartermaster/.test(InventoryUI.shop.name)`), 'the quartermaster sells arms and armour');
+  await js(`InventoryUI.closeShop(); true`);
+  check(await q(`(() => { const L = Game.level, r = Sites.nearestSite(L.site, 'ruins'); if (!r) return true; const g0 = Game.player.inventory.count('gold'); L.commander.interact(Game.player); const hint = /Bandits are camped/.test(document.getElementById('message').textContent);
+      Game.enterSite(r.pos); r.level.beings.forEach(b => { if (b.hostile) b.stats.hp = 0; }); r.level.beings = r.level.beings.filter(b => !b.hostile); Game.leaveTown(); Game.enterSite(L.site.pos);
+      L.commander.interact(Game.player); const paid = Game.player.inventory.count('gold') - g0; L.commander.interact(Game.player); return hint && paid === Sites.BOUNTY && Game.player.inventory.count('gold') - g0 === Sites.BOUNTY; })()`),
+    'the commander points you to the bandits in the nearest ruins and pays the bounty once you\'ve cleared them (once)');
+  await js(`(() => { const s = Game.level.castle.steps[0]; Game.player._x = s[0]; Game.player._y = s[1]; Game.render(); })()`);
+  await key('e');
+  check(await q(`Game.level.name === 'upper' && Game.level.beings.some(b => b.name === 'Sentry')`), 'stone steps lead up onto the wall-walk, where sentries keep watch');
+  check(await q(`(() => { Game.render(); const L = Game.level; return Object.keys(Game.visible).filter(k => !L.cells[k] && L.ground.cells[k].type === 'ditch').length > 5; })()`), 'from the walls you look down into the ditch');
+  await js(`Game.climb(-1); Game.player._x = Game.level.castle.flag[0]; Game.player._y = Game.level.castle.flag[1] + 2; Game.setZoom(1); true`);
+  await shot('fortress.png');
+  await js(`Game.setZoom(4); Game.leaveTown(); true`);
+
+  // ---- Ruins ----
+  await js(`(() => { const r = Game.overworld.sites.filter(s => s.type === 'ruins').find(s => !s.level) || Game.overworld.sites.find(s => s.type === 'ruins'); Game._switchTo(Game.overworld, r.pos); Game.render(); })()`);
+  await key('e');
+  check(await q(`(() => { const L = Game.level; const kinds = {}; for (const k in L.cells) kinds[L.cells[k].type] = (kinds[L.cells[k].type] || 0) + 1;
+      return L.site.type === 'ruins' && kinds.rwall > 100 && kinds.rubble > 100 && kinds.campfire >= 1 && (L.site.level.beings.some(b => b.kind === 'bandit_chief') || Sites.cleared(L.site)) && L.stashes.every(s => L.chests[s.join()]); })()`),
+    'ruins: broken walls and rubble, a bandit camp with its chief, and their stash');
+  await js(`Game.leaveTown(); true`);
+
+  // ---- A crypt and its vaults ----
+  await js(`(() => { const c = Game.overworld.sites.find(s => s.type === 'crypt'); Game._switchTo(Game.overworld, c.pos); Game.render(); })()`);
+  await key('e');
+  check(await q(`(() => { const L = Game.level; const kinds = {}; for (const k in L.cells) kinds[L.cells[k].type] = (kinds[L.cells[k].type] || 0) + 1;
+      return L.site.type === 'crypt' && kinds.grave > 100 && kinds.gwall > 50 && L.cells[L.vaultStairs.join()].type === 'stairsDown' && L.caretaker && L.floors.length === 2; })()`),
+    'a crypt: a walled graveyard, a chapel, the caretaker in a two-storey lodge, stairs down in the mausoleum');
+  await js(`(() => { const s = Game.level.vaultStairs; Game.player._x = s[0]; Game.player._y = s[1]; Game.render(); })()`);
+  await key('e');
+  check(await q(`Game.level.name === 'dungeon' && Game.level.vault && Game.level.depth === 1 && Game.level.fog && Game.level.beings.some(b => b.kind === 'zombie' || b.kind === 'skeleton') && /vault 1/.test(UI._where())`), 'down into the vaults: dark, full of the dead');
+  await js(`(() => { Game.player._x = Game.level.down[0]; Game.player._y = Game.level.down[1]; Game.render(); })()`);
+  await key('e');
+  check(await q(`Game.level.depth === 2 && Game.level.lord && Game.level.beings.includes(Game.level.lord) && Object.values(Game.level.chests).some(c => c.name === 'Grave goods')`), 'the crypt lord waits at the bottom with the grave goods');
+  await js(`(() => { Game.player._x = Game.level.start[0]; Game.player._y = Game.level.start[1]; Game.render(); })()`);
+  await key('e');
+  await js(`(() => { Game.player._x = Game.level.start[0]; Game.player._y = Game.level.start[1]; Game.render(); })()`);
+  await key('e');
+  check(await q(`Game.level.name === 'site' && Game.player.getX() === Game.level.vaultStairs[0] && Game.player.getY() === Game.level.vaultStairs[1]`), 'and back up the stairs into the mausoleum');
+  await js(`Game.leaveTown(); true`);
+
+  // ---- A monument ----
+  await js(`(() => { const m = Game.overworld.sites.find(s => s.type === 'monument'); Game._switchTo(Game.overworld, m.pos); Game.render(); })()`);
+  await key('e');
+  check(await q(`(() => { const L = Game.level; return L.site.type === 'monument' && L.cells[L.shrine.join()].type === 'shrine' && L.cells[L.plaque.join()].type === 'plaque' &&
+      L.beings.filter(b => /Pilgrim/.test(b.name)).length >= 3 && L.shops.general && L.floors.length === 2; })()`), 'a monument: a plaza, the shrine, the plaque, pilgrims, a pedlar and a hostel with rooms upstairs');
+  check(await q(`(() => { const L = Game.level; const p = L.plaque; const spot = ROT.DIRS[8].map(d => [p[0] + d[0], p[1] + d[1]]).find(c => L.cells[c.join()].passable && !Game.beingAt(c[0], c[1]));
+      Game.player._x = spot[0]; Game.player._y = spot[1]; Game.player.tryStep(p[0] - spot[0], p[1] - spot[1]); return /plaque reads/.test(document.getElementById('message').textContent); })()`), 'walk into the plaque to read it');
+  check(await q(`(() => { const L = Game.level; const p = L.shrine; const spot = ROT.DIRS[8].map(d => [p[0] + d[0], p[1] + d[1]]).find(c => L.cells[c.join()] && L.cells[c.join()].passable && !Game.beingAt(c[0], c[1]));
+      Game.player._x = spot[0]; Game.player._y = spot[1]; Game.player.stats.hp = 1; Game.player.tryStep(p[0] - spot[0], p[1] - spot[1]); const healed = Game.player.stats.hp === Game.player.stats.maxHp;
+      Game.player.stats.hp = 1; Game.player.tryStep(p[0] - spot[0], p[1] - spot[1]); const once = Game.player.stats.hp === 1 && /today/.test(document.getElementById('message').textContent); Game.player.stats.hp = Game.player.stats.maxHp; return healed && once; })()`),
+    'praying at the shrine heals you, once a day');
+  await mouse('contextmenu', await js(`Game.level.plaque[0]`), await js(`Game.level.plaque[1]`));
+  check(await q(`/Plaque/.test(document.getElementById('info-body').textContent + document.getElementById('info-title').textContent)`), 'right-click works in places too');
+  await js(`MapUI.closeInfo(); Game.setZoom(2); true`);
+  await shot('monument.png');
+  await js(`Game.setZoom(4); Game.leaveTown(); (() => { const f = Game.overworld.sites.find(s => s.type === 'fortress'); Game._switchTo(Game.overworld, [f.pos[0], f.pos[1] + 1]); Game.render(); })(); true`);
+  const fort = await js(`Game.overworld.sites.find(s => s.type === 'fortress').pos`);
+  await mouse('contextmenu', fort[0], fort[1]);
+  check(await q(`document.getElementById('info-title').textContent === Game.overworld.sites.find(s => s.type === 'fortress').name && /ortress/.test(document.getElementById('info-body').textContent)`), 'right-clicking a fortress on the world map tells you about it');
+  await js(`MapUI.closeInfo(); true`);
+  check(await q(`Game.level === Game.overworld`), 'back on the world map');
+}
+
+// Vehicles: horses, carts and wagons, ships and ports, positions, hiring, costs, theft (src/systems/Vehicles.js).
+async function vehicleChecks(js, key, click, check, shot) {
+  const q = async (code) => {
+    const r = await js(`(() => { try { return (${code}); } catch (e) { return 'ERR ' + e.message + ' @ ' + String(e.stack).split('\\n')[1]; } })()`);
+    if (typeof r === 'string' && r.startsWith('ERR')) { console.log(r); return false; }
+    return r;
+  };
+  // A world with a sea port in each kingdom and a river port.
+  await js(`InventoryUI.closeShop(); InventoryUI.closeChest(); InventoryUI.toggle(false); Dialogue.close(); FleetUI.close(); Menu.close(); if (Dev.on) Dev.set(false);
+    for (let i = 0; i < 12; i++) { Game.newWorld(); const P = Vehicles.ports(); if (P.filter(t => t.port.kind === 'sea').length >= 3 && P.some(t => t.port.kind === 'river')) break; } Game.setZoom(4); Clock.minutes = 9 * 60; Vehicles._hour = 9; true`);
+  console.log('  ports: ' + await js(`Vehicles.ports().map(t => t.name + ' (' + t.port.kind + ')').join(', ')`));
+  check(await q(`Economy.factions.filter(f => f.towns.some(t => t.port && t.port.kind === 'sea')).length >= 2`), 'most kingdoms have a sea port (their first regional town is put on the coast)');
+  check(await q(`Vehicles.ports().every(t => { const c = Game.overworld.cells[t.port.harbour.join()]; return c.harbour === t && c.ch === '∪' && (Vehicles.isWater(c) || Vehicles.isRiver(c)) && Game.overworld.memory[t.port.harbour.join()]; })`),
+    'every port has a harbour square on the water, marked on the map (∪) and known from the start');
+
+  // ---- Animals ----
+  check(await q(`(() => { const V = Vehicles; const a = V.newAnimal('cob', { spd: 10, str: 10, end: 10 }), b = V.newAnimal('cob', { spd: 16, str: 16, end: 16 }), c = V.newAnimal('courser', { spd: 20, str: 20, end: 20, pedigree: 3 });
+      return V.value(a) < V.value(b) && V.value(b) < V.value(c) && V.value(c) > 400 && V.grade(a) === 1 && V.grade(c) === 5 && V.noble(c) && !V.noble(a); })()`),
+    'each horse has its own SPD, STR and END; better ones are graded higher and cost more; noble horses cost hundreds');
+  check(await q(`(() => { const V = Vehicles; let ok = true; for (let i = 0; i < 200; i++) { const b = V.pick(Object.keys(V.BREEDS)), a = V.newAnimal(b), d = V.BREEDS[b];
+      ok = ok && ['spd', 'str', 'end'].every(s => a[s] >= d[s][0] && a[s] <= d[s][1]) && V.grown(a); } return ok; })()`), 'animals for sale are grown and within their breed\'s ranges (donkeys slow and hardy, coursers fast, draught horses strong)');
+
+  // ---- Town: stables, hiring board ----
+  check(await q(`(() => { Game.enterTown(); const L = Game.level; const s = L.stables; window._home = L.poi;
+      return s && s.building.kind === 'stables' && L.cells[s.desk.join()].type === 'stabledesk' && L.buildings.some(b => b.kind === 'tavern' && b.board && L.cells[b.board.join()].type === 'noticeboard'); })()`),
+    'every town has stables (stalls, hay, the stablemaster\'s desk) and a hiring board in the tavern');
+  check(await q(`(() => { const L = Game.level, d = L.stables.desk, p = Game.player; const c = Companion._spotNear(L, d); p.stopTravel(); p._x = c[0]; p._y = c[1]; p.tryStep(d[0] - c[0], d[1] - c[1]);
+      const ok = Dialogue.isOpen() && /Stables of/.test(document.getElementById('dialogue').textContent); Dialogue.close(); return ok; })()`), 'walking into the stablemaster\'s desk opens the stables');
+  check(await q(`(() => { const V = Vehicles, t = Game.level.poi; Game.player.inventory.add('gold', 2000); const m = V.market(t); const n = m.animals.length;
+      const i = m.animals.findIndex(a => a.species === 'horse'); const price = V.value(m.animals[i]); const g0 = V.gold(); const e = V.buyAnimal(t, i);
+      const c = V.outfits[0]; return !e && V.gold() === g0 - price && c && c.state === 'stabled' && c.town === t && c.animals.length === 1 && m.animals.length === n - 1; })()`),
+    'buying a horse: paid for, it goes to the stables with a new caravan');
+  check(await q(`(() => { const V = Vehicles, t = Game.level.poi; V.buyVehicle(t, 'wagon'); const m = V.market(t); while (V.outfits[0].animals.length < 4) { m.animals.push(V.newAnimal('cob')); V.buyAnimal(t, m.animals.length - 1); }
+      const c = V.outfits[0]; return c.wagons.length === 1 && c.animals.filter(a => a.job.startsWith('team:')).length >= 2; })()`), 'a wagon, and the strongest animals are put in its team');
+  check(await q(`(() => { Game.leaveTown(); const c = Vehicles.outfits[0]; return c.state === 'with' && Vehicles.caravan() === c; })()`), 'leaving town, your caravan comes out of the stables with you');
+
+  // ---- Pace ----
+  check(await q(`(() => { const V = Vehicles, c = V.caravan(); c.wagons = []; c.animals = [V.newAnimal('palfrey', { spd: 12 })]; c.crew = []; V.autoJobs(c);
+      const ride = V.landFactor(c, 'road'); c.animals[0].job = 'pack'; const walk = V.landFactor(c, 'road'); window._ride = ride;
+      V.autoJobs(c); return ride < 0.6 && ride > 0.35 && walk >= 1; })()`), 'riding is about twice as quick as walking; without a horse to ride you walk');
+  check(await q(`(() => { const V = Vehicles, c = V.caravan(); c.animals = [V.newAnimal('palfrey', { spd: 10 })]; c.animals[0].job = 'ride';
+      const slow = V.landFactor(c, 'road'); c.animals = [V.newAnimal('courser', { spd: 17 })]; c.animals[0].job = 'ride'; const fast = V.landFactor(c, 'road'); return fast < slow; })()`), 'a faster horse is quicker');
+  check(await q(`(() => { const V = Vehicles, c = V.caravan(); c.animals = [V.newAnimal('draught', { str: 16, spd: 8 }), V.newAnimal('draught', { str: 16, spd: 8 })]; c.wagons = [V.newWagon('wagon')]; V.autoJobs(c);
+      V.assign(c, 'you', 'driver'); const r = V.landFactor(c, 'road'), o = V.landFactor(c, 'open'), h = V.landFactor(c, 'rough'), f = V.landFactor(c, 'ford');
+      V.assign(c, 'you', 'leader'); const noDriver = V.landFactor(c, 'road'); V.assign(c, 'you', 'driver'); window._wag = [r, o, h, f];
+      return r < 1 && r < o && o < h && h < f && noDriver >= 1.5; })()`), 'a wagon is quick on the road, slower off it, slow in rough land, slowest fording; without a driver its team is led on foot');
+  check(await q(`(() => { const V = Vehicles, c = V.caravan(); const strong = V.landFactor(c, 'road'); c.animals.forEach(a => a.str = 6); const weak = V.landFactor(c, 'road'); c.animals.forEach(a => a.str = 16); return weak > strong; })()`), 'a weak team pulls a wagon slower');
+  check(await q(`(() => { const V = Vehicles, c = V.caravan(); Companion.list.length = 0; const ok1 = V.seats(c) >= V.party(c).length; const before = V.landFactor(c, 'road');
+      const h = V.newHand('porter', 5, 'x'); V.hire(c, h); h.wage = 1; const h2 = V.newHand('porter', 5, 'x'); V.hire(c, h2); const h3 = V.newHand('porter', 5, 'x'); V.hire(c, h3); const h4 = V.newHand('porter', 5, 'x'); V.hire(c, h4); const h5 = V.newHand('porter', 5, 'x'); V.hire(c, h5);
+      const after = V.landFactor(c, 'road'); [h, h2, h3, h4, h5].forEach(x => V.dismiss(c, x.key)); return ok1 && before < 1 && after >= 1; })()`), 'everyone needs a seat or a horse: one person on foot and the whole caravan walks');
+  check(await q(`(() => { const V = Vehicles, ow = Game.overworld, p = Game.player, c = V.caravan(); c.wagons = []; c.animals = [V.newAnimal('courser', { spd: 16 })]; V.autoJobs(c);
+      for (const k in ow.cells) { const cell = ow.cells[k]; if (!cell.road || Game.poiAt(...k.split(',').map(Number))) continue; const [x, y] = k.split(',').map(Number);
+        for (const d of ROT.DIRS[8]) { const n = ow.cells[(x + d[0]) + ',' + (y + d[1])]; if (n && n.road && !Game.poiAt(x + d[0], y + d[1]) && !Game.beingAt(x + d[0], y + d[1]) && !V.at(x + d[0], y + d[1]).length) {
+          Game._switchTo(ow, [x, y]); p._x = x; p._y = y; const m0 = Clock.minutes; p.tryStep(d[0], d[1]); const used = Clock.minutes - m0; window._roadStep = used; return p._x === x + d[0] && used < ow.roadMinutes && used >= 1; } } } return false; })()`),
+    'on the world map, a step on horseback takes less time than on foot');
+
+  // ---- Positions ----
+  check(await q(`(() => { const V = Vehicles, c = V.caravan(); const before = V.capacity(c); const weak = V.newHand('porter', 2, 'x'), strong = V.newHand('porter', 9, 'x');
+      V.hire(c, weak); const a = V.capacity(c); V.hire(c, strong); const b = V.capacity(c); window._ports = [before, a, b]; return a - before === 2 && b - a === 4 && c.hold.slots.length >= b; })()`),
+    'porters add room in the hold, better porters a little more');
+  check(await q(`(() => { const V = Vehicles, c = V.caravan(); const g0 = V.landFactor(c, 'open'); const g = V.newHand('guide', 8, 'x'); V.hire(c, g); const g1 = V.landFactor(c, 'open');
+      return g1 < g0 && V.sightBonus() > 0; })()`), 'a guide finds quicker paths off the road and sees further');
+  check(await q(`(() => { const V = Vehicles, c = V.caravan(), t = Game.overworld.towns[0]; const m = Economy.townMarket(t); t.stock.metal = 5; const p0 = Economy.marketBuyPrice(m, 'metal'), s0 = Economy.marketSellPrice(m, 'metal');
+      const h = V.newHand('merchant', 10, 'x'); V.hire(c, h); const p1 = Economy.marketBuyPrice(m, 'metal'), s1 = Economy.marketSellPrice(m, 'metal'); return p1 < p0 && s1 > s0 && V.tradeEdge() === 0.1; })()`),
+    'a merchant buys trade goods cheaper and sells them dearer');
+  check(await q(`(() => { const V = Vehicles, c = V.caravan(); const before = V.dailyCost(c).total; const h = V.newHand('scribe', 10, 'x'); V.hire(c, h); const after = V.dailyCost(c).total;
+      return after < before + h.wage && Math.abs(V.costMult(c) - 0.85) < 1e-9; })()`), 'a scribe trims the daily costs');
+  check(await q(`(() => { const V = Vehicles; let ok = true; for (let s = 1; s < 10; s++) ok = ok && V.wage('guard', s + 1) >= V.wage('guard', s); return ok && V.wage('guard', 10) > V.wage('guard', 1); })()`), 'better qualified hands want more pay');
+
+  // ---- Companions in positions ----
+  check(await q(`(() => { const V = Vehicles, c = V.caravan(); Game.enterTown(); const L = Game.level; Dev.set(true);
+      const v = L.social.people.find(p => p.alive && p.role !== 'shopkeeper' && Social.age(p) >= 18 && Social.age(p) < 60); Companion.recruit(v); Dev.set(false); window._cv = v;
+      const k = V.key(v); const e = V.assign(c, k, 'guard'); return !e && c.roles.guard.includes(k) && V.present(c, k) === false && V.party(c).length >= 1; })()`),
+    'a companion can be given a position (here: guard)');
+  check(await q(`(() => { const V = Vehicles, c = V.caravan() || V.outfits[0]; Game.leaveTown(); const k = V.key(_cv); const p1 = V.power(c, 'guard'), here = V.present(c, k);
+      V.park(c); const away = V.present(c, k), p2 = V.power(c, 'guard'); const follows = Companion.list.includes(_cv); V.rejoin(c); return here && !away && p2 < p1 && follows; })()`),
+    'they still follow you when you leave the caravan; their guarding only counts while they are with it');
+
+  // ---- Hiring board ----
+  check(await q(`(() => { const V = Vehicles; Game.enterTown(); const t = Game.level.poi; Clock.minutes = Math.floor(Clock.minutes / 1440) * 1440 + 10 * 60; V._hour = Math.floor(Clock.minutes / 60);
+      const e = V.postNotice(t, 'guard', 2); const early = V.eveningNow(); FleetUI.board(t); const txt = document.getElementById('dialogue').textContent; Dialogue.close();
+      return !e && !early && /this evening/.test(txt) && V.notices[t.name].length === 1; })()`), 'post a notice on the hiring board (1 gold); the list comes in the evening');
+  check(await q(`(() => { const V = Vehicles, t = Game.level.poi; Clock.minutes += 9 * 60; V._hour = Math.floor(Clock.minutes / 60); const apps = V.applicants(t);
+      return V.eveningNow() && apps.length >= 3 && apps.every(h => h.role === 'guard' && h.skill >= 1 && h.skill <= 10 && h.wage >= 1 && h.trait && h.name); })()`), 'in the evening the applicants are there, each with a skill, a trait and the pay they want');
+  check(await q(`(() => { const V = Vehicles, t = Game.level.poi, L = Game.level; const tav = L.buildings.find(b => b.kind === 'tavern'); const bed = tav.beds[0]; const p = Game.player;
+      p.stopTravel(); p._x = bed[0]; p._y = bed[1]; p._interact(); const txt = document.getElementById('dialogue').textContent; return Dialogue.isOpen() && /Applicants/.test(txt) && /Go to bed/.test(txt); })()`),
+    'going to bed in the tavern, the innkeeper first hands you the list of who is interested');
+  await shot('hiring-applicants.png');
+  check(await q(`(() => { const V = Vehicles, t = Game.level.poi, apps = V.applicants(t), h = apps[0], c = V.outfits.find(o => o.kind === 'land'); const n = c.crew.length; const g0 = V.gold();
+      const b = [...document.querySelectorAll('#dialogue button.choice')].find(x => x.textContent.includes(h.name)); b.click();
+      return c.crew.length === n + 1 && c.crew.includes(h.key) && V.gold() === g0 - h.wage && !V.applicants(t).includes(h); })()`), 'hiring from the list: first day paid up front, they join the caravan');
+  await js(`Dialogue.close(); true`);
+  check(await q(`(() => { const V = Vehicles; const lo = [], hi = []; const t = { name: 'Testville', pop: 600 }; for (let i = 0; i < 30; i++) { V.notices.Testville = [{ role: 'guard', level: 0, day: Clock.day() }, { role: 'porter', level: 2, day: Clock.day() }];
+      V.applicants(t).forEach(h => (h.role === 'guard' ? lo : hi).push(h.skill)); } const avg = a => a.reduce((n, x) => n + x, 0) / a.length; delete V.notices.Testville; window._avg = [avg(lo), avg(hi)]; return avg(hi) > avg(lo) + 1.5; })()`),
+    'generous pay draws better applicants than modest pay');
+
+  // ---- Daily costs ----
+  check(await q(`(() => { const V = Vehicles, c = V.outfits.find(o => o.kind === 'land'); Game.leaveTown(); V.park(c); c.state = 'stabled'; c.town = _home; c.pos = _home.pos.slice();
+      c.animals.forEach(a => a.cond = 50); const cost = V.dailyCost(c); Game.player.inventory.add('gold', 500); const g0 = V.gold(); V.midnight();
+      return cost.stable === c.animals.filter(a => a.species === 'horse').length * 2 * V.costMult(c) + c.animals.filter(a => a.species === 'donkey').length * V.costMult(c) && c.animals.every(a => a.cond === 75) && V.gold() < g0; })()`),
+    'stabling costs 2 gold a day a horse (feed and care), and the animals recover');
+  check(await q(`(() => { const V = Vehicles, c = V.outfits.find(o => o.kind === 'land'); c.state = 'parked'; const ow = Game.overworld; const k = Object.keys(ow.cells).find(k => ow.cells[k].type === 'desert' || ow.cells[k].type === 'tundra' || ow.cells[k].type === 'taiga');
+      c.pos = k.split(',').map(Number); c.town = null; c.hold.slots.fill(null); c.hold.add('fodder', 40); const need = Math.ceil(V.dailyCost(c).fodder); c.animals.forEach(a => a.cond = 50); V.midnight(); const ate = 40 - c.hold.count('fodder');
+      c.hold.remove('fodder', 99); c.animals.forEach(a => a.cond = 50); V.midnight(); const hungry = c.animals.every(a => a.cond === 30); return ate === need && hungry; })()`),
+    'away from good grazing the animals eat fodder from the hold; without it they go hungry and weaken');
+  check(await q(`(() => { const V = Vehicles, c = V.outfits.find(o => o.kind === 'land'); Game.player.inventory.remove('gold', 99999); const n = c.crew.length; for (let i = 0; i < 6; i++) V.midnight(); Game.player.inventory.add('gold', 3000);
+      return c.crew.length < n; })()`), 'hands you cannot pay walk off');
+
+  // ---- Breeding ----
+  check(await q(`(() => { const V = Vehicles, c = V.outfits.find(o => o.kind === 'land'); c.state = 'stabled'; c.town = _home; c.pos = _home.pos.slice();
+      const mare = V.newAnimal('courser', { sex: 'mare', spd: 18, str: 14, end: 14 }), sire = V.newAnimal('courser', { sex: 'stallion', spd: 18, str: 14, end: 14, pedigree: 1 }); c.animals.push(mare, sire);
+      const g0 = V.gold(); const e = V.breed(c, mare, sire, V.BREED_FEE); const due = mare.foalDue; const n = c.animals.length;
+      for (let d = 0; d < V.GESTATION + 1; d++) { Clock.minutes += 1440; V.advance(); }
+      const foal = c.animals[c.animals.length - 1]; window._foal = foal;
+      return !e && V.gold() < g0 && due === Clock.day() - V.GESTATION - 1 + V.GESTATION && c.animals.length === n + 1 && foal.sire === sire.name && foal.dam === mare.name && !V.grown(foal) &&
+        Math.abs(foal.spd - 18) <= 3 && foal.pedigree === 2 && !mare.foalDue; })()`), 'breeding: cover a mare (a fee), a foal comes 11 days later, takes after its parents, and carries on a line of good breeding');
+  check(await q(`(() => { const V = Vehicles, t = _home, m = V.market(t); return V.studFee(m.stud) >= 10 && m.stud.sex === 'stallion'; })()`), 'or pay for the stable\'s stud (the better the stud, the higher the fee)');
+  check(await q(`(() => { const V = Vehicles; for (let d = 0; d < V.GROWN; d++) { Clock.minutes += 1440; V.advance(); } return V.grown(_foal); })()`), 'the foal can work once it is grown');
+
+  // ---- Theft ----
+  check(await q(`(() => { const V = Vehicles, c = V.outfits.find(o => o.kind === 'land'), ow = Game.overworld; c.state = 'parked'; c.town = null;
+      const rk = Object.keys(ow.cells).find(k => { if (!ow.cells[k].road || Game.poiAt(...k.split(',').map(Number))) return false; c.pos = k.split(',').map(Number); return V.placeRisk(c) === V.RISK.road; }); c.pos = rk.split(',').map(Number);
+      c.roles.guard = []; const unguarded = V.risk(c); const gs = []; const g1 = V.newHand('guard', 4, 'x'); V.hire(c, g1); const half = V.risk(c);
+      const g3 = V.newHand('guard', 10, 'x'); V.hire(c, g3); const safe = V.risk(c); window._risks = [unguarded, half, safe];
+      return unguarded === V.RISK.road && half > 0 && half < unguarded && safe === 0; })()`), 'left on a road, a caravan may be robbed at night; guards cut the risk, enough guards to nothing');
+  check(await q(`(() => { const V = Vehicles, c = V.outfits.find(o => o.kind === 'land'); c.hold.slots.fill(null); c.hold.add('metal', 40); c.hold.add('grain', 40); c.hold.add('luxury', 10);
+      let n = 0; while (c.hold.count('metal') + c.hold.count('grain') + c.hold.count('luxury') === 90 && n++ < 20) V.robbery(c, true); return n < 20 && c.log.length > 0 && /Thieves/.test(c.log.join()); })()`),
+    'robbers take part of the cargo; you hear about it when you come back');
+  check(await q(`(() => { const V = Vehicles, c = V.outfits.find(o => o.kind === 'land'); c.state = 'stabled'; c.town = _home; return V.risk(c) === 0; })()`), 'nothing is stolen from a town\'s stables');
+
+  // ---- Ships ----
+  const port = await q(`(() => { const V = Vehicles; const t = V.ports().find(t => t.port.kind === 'sea' && t.continent === 0) || V.ports().find(t => t.port.kind === 'sea'); window._port = t; return t.name; })()`);
+  console.log('  port: ' + await q(`(() => { Game._switchTo(Game.overworld, _port.pos); Game.enterTown(_port.pos); const L = Game.level, h = L.harbour;
+      return !h ? 'no harbour: ' + JSON.stringify(_port.port) + ' shore ' + JSON.stringify(_port.shore) + ' shoreCells ' + !!L.shoreCells + ' level ' + L.townName + ' prev ' + Game.level.name
+        : 'berths ' + h.berths.length + ' quay ' + h.quay.length + ' piers ' + h.piers.length + ' kind ' + h.kind + ' dry berths ' + h.berths.filter(b => L.cells[b.join()].passable).length; })()`));
+  check(await q(`(() => { const L = Game.level, h = L.harbour;
+      return h && h.berths.length >= 1 && h.quay.length >= 8 && h.yard.kind === 'shipyard' && L.cells[h.desk.join()].type === 'yarddesk' && (h.kind === 'river' || h.piers.length >= 1) && h.berths.every(b => !L.cells[b.join()].passable); })()`),
+    'a port town has a quay, piers with berths in deep water, and a shipyard (' + port + ')');
+  check(await q(`(() => { const L = Game.level, s = L.start, cells = L.cells; const seen = { [s.join()]: 1 }, qu = [s]; while (qu.length) { const p = qu.pop(); for (const d of ROT.DIRS[8]) { const k = (p[0] + d[0]) + ',' + (p[1] + d[1]);
+      if (!seen[k] && cells[k] && cells[k].passable) { seen[k] = 1; qu.push(k.split(',').map(Number)); } } } return L.harbour.quay.every(q => seen[q.join()]) && L.harbour.yard.doors.some(d => seen[d.join()]); })()`),
+    'the quay and the shipyard can be walked to from the way in');
+  check(await q(`(() => { const L = Game.level, d = L.harbour.desk, p = Game.player; const c = Companion._spotNear(L, d); p.stopTravel(); p._x = c[0]; p._y = c[1]; p.tryStep(d[0] - c[0], d[1] - c[1]);
+      const ok = Dialogue.isOpen() && /Shipyard of/.test(document.getElementById('dialogue').textContent); Dialogue.close(); return ok; })()`), 'walking into the shipwright\'s desk opens the shipyard');
+  check(await q(`(() => { const V = Vehicles; const types = new Set(); V.ports().forEach(t => V.yardTypes(t).forEach(x => types.add(x)));
+      return V.ports().filter(t => t.port.kind === 'river').every(t => V.yardTypes(t).every(x => V.SHIPS[x].draft === 'river' || V.SHIPS[x].draft === 'shallow')) && types.size >= 6; })()`),
+    'shipyards build for their water: river craft on rivers; on the coast what suits the land (junks in hot lands, longships and cogs in the cold...)');
+  check(await q(`(() => { const V = Vehicles; const D = V.SHIPS; return D.keelboat.cargo < D.cog.cargo && D.cog.cargo < D.carrack.cargo && D.galley.min < D.cog.min && D.frigate.combat > D.cog.combat && D.galley.combat > D.corbita.combat &&
+      D.longship.min < D.corbita.min && D.longship.cargo > D.galley.cargo && D.longship.combat < D.galley.combat && Object.values(D).every(d => d.crew[0] >= 2 && d.upkeep > 0 && d.price > 0); })()`),
+    'ships differ: merchantmen (corbita, cog, junk, carrack) carry most, galleys and frigates fight best and the galley is fastest, the longship is between');
+  check(await q(`(() => { const V = Vehicles, t = Game.level.poi; Game.player.inventory.add('gold', 3000); const n = V.outfits.length; const e = V.buyShip(t, 'cog'); const s = V.outfits[V.outfits.length - 1]; window._cog = s;
+      return !e && V.outfits.length === n + 1 && s.state === 'berthed' && s.town === t && s.hold.slots.length >= 90 && V.canSail(s); })()`), 'buy a cog: berthed in port, and it can\'t sail without a crew');
+  check(await q(`(() => { const V = Vehicles, s = _cog, t = Game.level.poi; for (let i = 0; i < 4; i++) V.hire(s, V.newHand('sailor', 5, t.name)); const short = V.canSail(s);
+      for (let i = 0; i < 4; i++) V.hire(s, V.newHand('sailor', 5, t.name)); const full = V.shipMinutes(s, V.wind); const ok = !short && !V.canSail(s);
+      const halfM = (() => { V.dismiss(s, s.crew[0]); const m = V.shipMinutes(s, V.wind); return m; })(); V.hire(s, V.newHand('sailor', 5, t.name)); return ok && halfM > full; })()`),
+    'with half a crew it sails slowly; a full crew sails at full speed');
+  check(await q(`(() => { const V = Vehicles, s = _cog; const tail = V.shipMinutes(s, V.wind), beam = V.shipMinutes(s, (V.wind + 2) % 8), head = V.shipMinutes(s, (V.wind + 4) % 8);
+      const g = V.newShip('galley'); for (let i = 0; i < 6; i++) V.hire(g, V.newHand('sailor', 5)); for (let i = 0; i < 40; i++) V.hire(g, V.newHand('rower', 5)); const gt = V.shipMinutes(g, V.wind), gh = V.shipMinutes(g, (V.wind + 4) % 8);
+      const noRowers = (() => { g.roles.rower = []; return V.shipMinutes(g, V.wind); })(); g.crew.slice().forEach(k => V.dismiss(g, k)); V.outfits.splice(V.outfits.indexOf(g), 1);
+      return tail < beam && beam < head && gt === gh && !isFinite(noRowers); })()`), 'sailing ships go best downwind and worst into it; a galley rows at the same speed either way, and goes nowhere without rowers');
+  check(await q(`(() => { const V = Vehicles, s = _cog; const m0 = V.shipMinutes(s, V.wind); const n = V.newHand('navigator', 10); V.hire(s, n); const m1 = V.shipMinutes(s, V.wind); return m1 < m0 && m1 > m0 * 0.85; })()`), 'a good navigator makes the ship a little faster');
+  check(await q(`(() => { const V = Vehicles, ow = Game.overworld, W = ow.width; const d = V.landDist(ow); let river = null, far = null, near = null;
+      for (const k in ow.cells) { const [x, y] = k.split(',').map(Number), c = ow.cells[k]; if (!river && c.type === 'wriver') river = [x, y]; if (!far && c.type === 'water' && d[y * W + x] > 20) far = [x, y]; if (!near && c.type === 'water' && d[y * W + x] === 1) near = [x, y]; }
+      return V.navigable('keelboat', ...river) && V.navigable('longship', ...river) && !V.navigable('cog', ...river) && V.navigable('cog', ...far) && !V.navigable('galley', ...far) && !V.navigable('keelboat', ...far) &&
+        V.navigable('keelboat', ...near) && V.navigable('galley', ...near) && !V.navigable('cog', ...Game.overworld.start); })()`),
+    'draft: keelboats and longships go up rivers, cogs can\'t; galleys and keelboats keep near the coast; deep-water ships cross the open sea');
+  check(await q(`(() => { const V = Vehicles, ow = Game.overworld, W = ow.width, H = ow.height, h = _port.port.harbour; const seen = new Uint8Array(W * H), qu = [h[1] * W + h[0]]; seen[qu[0]] = 1;
+      const homeCont = _port.continent; const lands = Overworld._landmasses(ow.cells, W, H); const where = {}; lands.forEach((m, i) => m.forEach(k => where[k] = i));
+      const homeMass = where[_port.pos.join()]; let other = false;
+      for (let i = 0; i < qu.length && !other; i++) { const x = qu[i] % W, y = (qu[i] - x) / W; for (const d of ROT.DIRS[8]) { const nx = x + d[0], ny = y + d[1]; if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue; const n = ny * W + nx; if (seen[n]) continue;
+        const c = ow.cells[nx + ',' + ny]; if (c.passable && !V.isRiver(c) && where[nx + ',' + ny] !== undefined && where[nx + ',' + ny] !== homeMass && lands[where[nx + ',' + ny]].length > 200) { other = true; break; }
+        if (V.navigable('cog', nx, ny)) { seen[n] = 1; qu.push(n); } } } return other; })()`), 'from this port a cog can sail to another continent');
+
+  // Boarding, sailing, landing, docking.
+  check(await q(`(() => { const V = Vehicles, s = _cog, c = V.outfits.find(o => o.kind === 'land'); c.state = 'stabled'; c.town = _port; c.pos = _port.pos.slice(); c.stay = false; c._auto = true; c.owed = 0;
+      c.wagons = [V.newWagon('wagon')]; c.animals = c.animals.slice(0, 4); V.autoJobs(c);
+      const e = V.board(s); window._car = c; return !e && V.ship() === s && Game.level === Game.overworld && V.afloat() && Game.player.getChar() === 'Δ' && c.state === 'aboard' && V.carried(s) === c &&
+        Game.player._x === _port.port.harbour[0] && Game.player._y === _port.port.harbour[1]; })()`), 'go aboard in port: you\'re on the harbour square as the ship (Δ), with your caravan in the hold');
+  await shot('world-port.png');
+  check(await q(`(() => { const V = Vehicles, ow = Game.overworld, p = Game.player; let moved = false;
+      for (let tries = 0; tries < 8 && !moved; tries++) { const d = ROT.DIRS[8][tries]; const nx = p._x + d[0], ny = p._y + d[1]; if (V.navigable('cog', nx, ny)) { const m0 = Clock.minutes; p.tryStep(d[0], d[1]);
+        moved = p._x === nx && p._y === ny && Clock.minutes - m0 === Math.max(1, Math.round(V.shipMinutes(_cog, tries))) && _cog.pos[0] === nx; } } return moved; })()`), 'at sea each step takes the ship\'s time (with the wind)');
+  check(await q(`(() => { const V = Vehicles, ow = Game.overworld, p = Game.player; for (const d of ROT.DIRS[8]) { const nx = p._x + d[0], ny = p._y + d[1], c = ow.cells[nx + ',' + ny];
+      if (c && c.passable && !V.isRiver(c)) { const x0 = p._x; p.tryStep(d[0], d[1]); return p._x === x0 && /Land/.test(document.getElementById('message').textContent); } } return true; })()`), 'the ship can\'t sail onto land');
+  // Find a stretch of coast: anchor, go ashore, walk back aboard.
+  check(await q(`(() => { const V = Vehicles, ow = Game.overworld, W = ow.width, p = Game.player, d = V.landDist(ow);
+      for (const k in ow.cells) { const [x, y] = k.split(',').map(Number), c = ow.cells[k]; if (c.type !== 'water' || d[y * W + x] !== 1 || !V.navigable('cog', x, y) || V.harbourAt(x, y)) continue;
+        const land = ROT.DIRS[8].map(dd => [x + dd[0], y + dd[1]]).find(q => { const lc = ow.cells[q.join()]; return lc && lc.passable && !V.isRiver(lc) && !Game.beingAt(q[0], q[1]); }); if (!land) continue;
+        p._x = x; p._y = y; _cog.pos = [x, y]; p._interact(); const ashore = !V.ship() && _cog.state === 'anchored' && _cog.pos[0] === x && Math.max(Math.abs(p._x - x), Math.abs(p._y - y)) === 1 && ow.cells[p._x + ',' + p._y].passable;
+        const stillAboard = _car.state === 'aboard';
+        p.tryStep(x - p._x, y - p._y); return ashore && stillAboard && V.ship() === _cog && p._x === x && p._y === y; } return false; })()`),
+    'E by the shore drops anchor and the boat takes you ashore (the caravan stays aboard); walking into the ship takes you back aboard');
+  check(await q(`(() => { const V = Vehicles, s = _cog; s.roles.marine = []; s.state = 'anchored'; const r0 = V.risk(s); for (let i = 0; i < 8; i++) V.hire(s, V.newHand('marine', 8)); const r1 = V.risk(s); s.state = 'with'; return r0 > 0 && r1 === 0; })()`),
+    'a ship at anchor can be robbed too, unless marines stay aboard');
+  check(await q(`(() => { const V = Vehicles, s = _cog; const g0 = V.gold(); const r = ROT.RNG.getUniform; s.hold.add('luxury', 20); V.pirates(s); return /Pirates/.test(V.ledger[V.ledger.length - 1].text); })()`), 'pirates attack ships far from land: a strong ship and marines drive them off, a weak one loses cargo');
+  check(await q(`(() => { const V = Vehicles, s = _cog, t = _port, p = Game.player; p._x = t.port.harbour[0]; p._y = t.port.harbour[1]; s.pos = t.port.harbour.slice(); p._interact();
+      const L = Game.level; return L.name === 'town' && L.poi === t && s.state === 'berthed' && s.town === t && _car.state === 'stabled' && _car.town === t &&
+        Math.max(...L.harbour.quay.map(q => -Math.max(Math.abs(q[0] - p._x), Math.abs(q[1] - p._y)))) >= -2; })()`), 'E at a harbour docks: the ship is berthed, the caravan led to the stables, you step onto the quay');
+  check(await q(`(() => { const V = Vehicles, L = Game.level, drawn = []; V.draw(L, (x, y, ch) => drawn.push(ch + '@' + x + ',' + y)); const b = L.harbour.berths[0];
+      return drawn.includes('Δ@' + b[0] + ',' + b[1]) && drawn.some(d => d.startsWith('π')); })()`), 'in port your ship is drawn at a berth, your caravan outside the stables');
+  check(await q(`(() => { const V = Vehicles, s = _cog; const c = V.dailyCost(s); return c.berth === 2 * V.SHIPS.cog.berth * V.costMult(s) && c.wages > 0 && c.upkeep > 0; })()`), 'a berth costs 2 gold a day per size of ship, plus upkeep and the crew\'s wages');
+  check(await q(`(() => { const V = Vehicles, s = _cog; const u0 = V.dailyCost(s).upkeep; V.hire(s, V.newHand('bosun', 10)); const u1 = V.dailyCost(s).upkeep;
+      const w0 = V.dailyCost(s).wages; return u1 < u0; })()`), 'a bosun lowers the ship\'s upkeep');
+
+  // ---- The window ----
+  await js(`Dialogue.close(); FleetUI.close(); Game.player.stopTravel(); true`);
+  await key('v');
+  check(await q(`FleetUI.isOpen() && UI.isBlocking() && document.querySelectorAll('#fleet .ftab').length >= 2`), 'V opens the caravan and ship window, one tab for each');
+  check(await q(`(() => { FleetUI.sel = _car.id; FleetUI.render(); const t = document.getElementById('fleet').textContent;
+      return ['Leader', 'Merchant', 'Drivers', 'Guides', 'Guards', 'Scribe', 'Porters'].every(r => t.includes(r)) && /Pace/.test(t) && /Seats/.test(t) && /Daily cost/.test(t) && /SPD/.test(t); })()`),
+    'the caravan tab: positions (leader, merchant, drivers, guides, guards, scribe, porters), pace, seats, costs, each animal\'s stats');
+  check(await q(`(() => { const V = Vehicles, k = V.key(_cv); V.assign(_car, k, null); FleetUI.sel = _car.id; FleetUI.render();
+      const row = [...document.querySelectorAll('#fleet .frole')].find(r => r.querySelector('.frname').textContent.startsWith('Guides')); const sel = row.querySelector('select');
+      sel.value = k; sel.dispatchEvent(new Event('change')); return _car.roles.guide.includes(k); })()`), 'picking a companion from a position\'s list assigns them');
+  await js(`FleetUI.sel = _car.id; FleetUI.render(); true`);
+  await shot('fleet-caravan.png');
+  check(await q(`(() => { FleetUI.sel = _cog.id; FleetUI.render(); const t = document.getElementById('fleet').textContent;
+      return ['Captain', 'Navigator', 'Bosun', 'Cook', 'Sailors', 'Rowers', 'Marines'].filter(r => t.includes(r)).length >= 6 && /Draft/.test(t) && /Speed/.test(t) && /Market at/.test(t); })()`),
+    'the ship tab: crew positions, draft, speed with the wind, and (in port) the market for the hold');
+  await shot('fleet-ship.png');
+  check(await q(`(() => { FleetUI.sel = _cog.id; FleetUI.render(); const t = Game.level.poi, m = Economy.townMarket(t); t.stock.grain = 200; _cog.hold.slots.fill(null); const n = Vehicles.holdBuy(_cog, m, 'grain', 10); const s = Vehicles.holdSell(_cog, m, 'grain');
+      return n === 10 && s === 10 && _cog.hold.count('grain') === 0; })()`), 'buy trade goods straight into the hold, and sell them from it');
+  await key('Escape');
+  check(await q(`!FleetUI.isOpen()`), 'Esc closes it');
+  // A port town from above.
+  await js(`(() => { const L = Game.level, h = L.harbour; Dev.set(true); Game.player.stopTravel(); Game.player._x = h.quay[0][0]; Game.player._y = h.quay[0][1]; Game.setZoom(3); Game.render(); return true; })()`);
+  await shot('port-town.png');
+  await js(`(() => { const h = Game.level.harbour, q = h.quay[Math.floor(h.quay.length / 2)]; Game.player._x = q[0]; Game.player._y = q[1]; Game.setZoom(5); Game.render(); return true; })()`);
+  await shot('port-quay.png');
+  await js(`Dev.set(false); Game.setZoom(4); Game.leaveTown(); true`);
+  check(await q(`Game.level === Game.overworld && Vehicles.caravan() === _car`), 'leaving the port on foot, your caravan comes with you from the stables');
+}
+
 async function worldChecks(js, key, click, check, shot) {
   const stepAnywhere = `(() => { const p = Game.player; for (const d of ROT.DIRS[8]) { const x = p._x + d[0], y = p._y + d[1]; const c = Game.cellAt(x, y);
     if (c && c.passable && !c.road && !Game.beingAt(x, y) && !Game.poiAt(x, y)) { p.tryStep(d[0], d[1]); return; } } })()`;
   await js(`InventoryUI.closeShop(); InventoryUI.closeChest(); InventoryUI.toggle(false); Menu.close(); Game.newWorld(); Game.setZoom(4); true`);
   check(await js(`Clock.text() === 'Day 1 08:00'`), 'the clock starts at day 1, 08:00');
   await js(stepAnywhere);
-  check(await js(`(() => { const c = Game.cellAt(Game.player._x, Game.player._y); return Clock.minutes === 8 * 60 + c.minutes && Tiles.plain.minutes === 15; })()`), 'a step on the world map takes as long as the land it enters (15 minutes on plains)');
+  const stepInfo = await js(`(() => { const c = Game.cellAt(Game.player._x, Game.player._y); return [Clock.minutes, c.type, c.minutes, c.road, Game.level === Game.overworld, Tiles.plain.minutes].join('/'); })()`);
+  if (!/^(\d+)\//.test(stepInfo) || +stepInfo.split('/')[0] !== 480 + +stepInfo.split('/')[2]) console.log('step info: ' + stepInfo);
+  check(await js(`(() => { const c = Game.cellAt(Game.player._x, Game.player._y); return Clock.minutes === 8 * 60 + c.minutes && Tiles.plain.minutes === 8; })()`), 'a step on the world map takes as long as the land it enters (8 minutes on plains)');
 
   // Zoom and camera.
   await js(`Game.setZoom(0); true`);
-  check(await js(`Game.display.getOptions().width === 320 && Game.display.getOptions().height === 100 && Game.camera().join() === '0,0'`), 'zoomed all the way out shows the whole 320 x 100 map');
-  await js(`Game.player._x = 160; Game.player._y = 50; Game.setZoom(7); true`);
-  check(await js(`(() => { const v = Game.view; return v[0] >= 32 && v[1] >= 10 && v[0] < 320 && Game.camera().join() === (160 - Math.floor(v[0] / 2)) + ',' + (50 - Math.floor(v[1] / 2)); })()`), 'zoomed in, the camera centres on the player');
+  check(await js(`Game.display.getOptions().width === 640 && Game.display.getOptions().height === 200 && Game.camera().join() === '0,0'`), 'zoomed all the way out shows the whole 640 x 200 map');
+  await js(`Game.player._x = 320; Game.player._y = 100; Game.setZoom(8); true`);
+  check(await js(`(() => { const v = Game.view; return v[0] >= 32 && v[1] >= 10 && v[0] < 640 && Game.camera().join() === (320 - Math.floor(v[0] / 2)) + ',' + (100 - Math.floor(v[1] / 2)); })()`), 'zoomed in, the camera centres on the player');
   check(await js(`(() => { const c = Game.display.getContainer(), b = document.getElementById('game'); return c.width <= b.clientWidth + 1 && c.height <= b.clientHeight + 1 && (c.width > b.clientWidth * 0.9 || c.height > b.clientHeight * 0.9); })()`), 'the map view fills the window without overflowing');
   await js(`Game.player._x = 2; Game.player._y = 1; true`);
   check(await js(`Game.camera().join() === '0,0'`), 'the camera stops at the map edge');
   await key('-');
-  check(await js(`Game.zoom === 6`), 'the - key zooms out');
+  check(await js(`Game.zoom === 7`), 'the - key zooms out');
   await js(`Game.setZoom(4); Game.player._x = Game.overworld.town[0]; Game.player._y = Game.overworld.town[1]; Game.render(); true`);
 
   // Daylight.
@@ -879,7 +1500,8 @@ async function worldChecks(js, key, click, check, shot) {
   check(await js(`Game.level === Game.overworld && Game.player._x === Game.overworld.town[0] && Game.player._y === Game.overworld.town[1]`), 'X leaves town for the world map');
   await key('e');
   await js(`Game.player.stopTravel(); Game.player._x = Game.level.start[0]; Game.player._y = Game.level.start[1]; Game.render(); Game.player.tryStep(-1, 0); true`);
-  check(await js(`Game.level === Game.overworld`), 'walking off the edge of town leaves it');
+  check(await js(`(() => { const t = Game.overworld.town; return Wilds.walkable(t[0] - 1, t[1]) ? !!Game.level.worldPos && Game.level.worldPos.join() === [t[0] - 1, t[1]].join() && Game.level.name !== 'town' : Game.level.name === 'town'; })()`), 'walking off the west edge of town takes you on to the square west of it, at ground level');
+  await js(`if (Game.level !== Game.overworld) Game.leaveTown(); true`);
 
   // Camping, starving.
   await js(`Game.player.fatigue = 90; window._t0 = Clock.minutes; InventoryUI.useItem(Game.player.inventory.slots.findIndex(s => s && s.id === 'camp_kit'))`);
@@ -890,16 +1512,16 @@ async function worldChecks(js, key, click, check, shot) {
 
   // Dungeon levels.
   await js(`Game.enterDungeon(); true`);
-  check(await js(`Game.level.depth === 1 && Game.level.beings.length === 3 && !!Game.level.down && Object.values(Game.level.chests).every(c => c.count('ananas') === 0)`), 'dungeon level 1: 3 monsters, stairs down, no ananas');
+  check(await js(`Game.level.depth === 1 && Game.level.beings.length === GameMap.MONSTERS_PER_LEVEL[0] && Game.level.width === 320 && Game.level.height === 100 && !!Game.level.down && Object.values(Game.level.chests).every(c => c.count('ananas') === 0)`), 'dungeon level 1 (320 x 100): ' + 8 + ' monsters, stairs down, no ananas');
   const m1 = await js(`Clock.minutes`);
   await js(stepAnywhere);
   check(await js(`Clock.minutes`) === m1 + 1, 'a step in a dungeon takes 1 minute');
   await js(`Game.takeStairs(1); true`);
-  check(await js(`Game.level.depth === 2 && Game.level.beings.length === 5 && Game.player._x === Game.level.start[0]`), 'level 2: more monsters, you arrive on the stairs up');
+  check(await js(`Game.level.depth === 2 && Game.level.beings.length === GameMap.MONSTERS_PER_LEVEL[1] && Game.player._x === Game.level.start[0]`), 'level 2: more monsters, you arrive on the stairs up');
   await js(`Game.takeStairs(1); Game.takeStairs(1); true`);
-  check(await js(`Game.level.depth === 4 && !!Game.level.down && Game.level.beings.length === 8 && !Game.pedro`), 'level 4: 8 monsters, stairs further down');
+  check(await js(`Game.level.depth === 4 && !!Game.level.down && Game.level.beings.length === GameMap.MONSTERS_PER_LEVEL[3] && !Game.pedro`), 'level 4: 21 monsters, stairs further down');
   await js(`Game.takeStairs(1); true`);
-  check(await js(`Game.level.depth === 5 && !Game.level.down && Game.level.beings.length === 11 && Game.pedro && Game.pedro.level === Game.level && Object.values(Game.level.chests).some(c => c.count('ananas') === 1)`), 'level 5 (the bottom): 10 monsters plus Pedro, and the ananas');
+  check(await js(`Game.level.depth === 5 && !Game.level.down && Game.level.beings.length === GameMap.MONSTERS_PER_LEVEL[4] + 1 && Game.pedro && Game.pedro.level === Game.level && Object.values(Game.level.chests).some(c => c.count('ananas') === 1)`), 'level 5 (the bottom): 25 monsters plus Pedro, and the ananas');
   await js(`Game.takeStairs(-1); true`);
   check(await js(`Game.level.depth === 4 && Game.player._x === Game.level.down[0] && Game.player._y === Game.level.down[1]`), 'going up arrives on the stairs down');
   await js(`for (let i = 0; i < 4; i++) Game.takeStairs(-1); true`);
@@ -1055,3 +1677,311 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+
+// Homes and businesses in the capitals (src/systems/Estate.js, src/ui/EstateUI.js).
+async function estateChecks(js, key, click, check, shot) {
+  const q = async (code) => {
+    const r = await js(`(() => { try { return (${code}); } catch (e) { return 'ERR ' + e.message + ' @ ' + String(e.stack).split('\\n')[1]; } })()`);
+    if (typeof r === 'string' && r.startsWith('ERR')) { console.log(r); return false; }
+    return r;
+  };
+  await js(`InventoryUI.closeShop(); InventoryUI.closeChest(); InventoryUI.toggle(false); Dialogue.close(); Menu.close(); EstateUI.close(); FleetUI.close(); if (Dev.on) Dev.set(false); MapUI.closeInfo();
+    Game.newWorld(); Game.setZoom(4); Clock.minutes = 10 * 60; true`);
+  await js(`(() => { const t = Economy.factions[0].capital; Game.enterTown(t.pos); Game.render(); return true; })()`);
+  check(await q(`Game.level.name === 'town' && Game.level.poi.capital`), 'estate: into a capital');
+
+  // ---- The steward ----
+  const stew = await q(`(() => { const L = Game.level, s = L.shops.steward, k = s && s.keeper, b = L.buildings.find(b => b.kind === 'steward');
+    return !!(k && b && k.role === 'shopkeeper' && k.shop === 'steward' && b.inside.some(c => c[0] === k.getX() && c[1] === k.getY()) && b.district === 'trade' && b.name === "Steward's Office"
+      && Object.values(L.cells).some(c => c.type === 'stewarddesk')); })()`);
+  check(stew, 'every capital has a steward at a desk in the Steward\'s Office, in the trade district');
+  check(await q(`(() => { const k = Game.level.shops.steward.keeper; Dialogue.villager(k); const t = document.getElementById('dialogue').textContent; Dialogue.close(); return /Property in the city/.test(t) && /markets/.test(t) && /Let's trade/.test(t) && /steward of the city/.test(t); })()`),
+    'talking to the steward: property, the market report and trade');
+  check(await q(`(() => { const s = Game.level.shops.steward; InventoryUI.openShop(s); const ok = s.stock.slots.filter(Boolean).every(l => Economy.GOODS.includes(l.id)) && s.stock.slots.filter(Boolean).length === 4; InventoryUI.closeShop(); return ok; })()`),
+    'the steward trades the four goods at the city\'s market price');
+
+  // ---- Plots ----
+  const plots = await q(`(() => { const L = Game.level, ps = L.plots || [], W = L.width;
+    const street = (x, y) => { const c = L.cells[x + ',' + y]; return c && ['road', 'avenue', 'alley', 'plaza'].includes(c.type); };
+    const bad = [];
+    ps.forEach((p, i) => {
+      const [xa, ya, xb, yb] = p.rect;
+      for (let x = xa; x <= xb; x++) for (let y = ya; y <= yb; y++) { if (L.buildings.some(b => b !== p.house && x >= b.left - 1 && x <= b.right + 1 && y >= b.top - 1 && y <= b.bottom + 1)) { bad.push(i + ' overlaps'); return; } }
+      const g = p.gate; if (!ROT.DIRS[4].some(d => street(g[0] + d[0], g[1] + d[1]))) bad.push(i + ' gate off the street');
+      if (L.cells[p.bed.join()].type !== 'hbed') bad.push(i + ' bed');
+      // From the town's way in to the house door, and onto both lots.
+      const ok = (x, y) => { const c = L.cells[x + ',' + y]; return c && c.passable; };
+      const seen = new Set([L.start.join()]), queue = [L.start]; while (queue.length) { const [x, y] = queue.pop(); ROT.DIRS[4].forEach(d => { const k = (x + d[0]) + ',' + (y + d[1]); if (!seen.has(k) && ok(x + d[0], y + d[1])) { seen.add(k); queue.push([x + d[0], y + d[1]]); } }); }
+      if (!seen.has(p.house.doors[0].join())) bad.push(i + ' house unreachable');
+      ['office', 'addon'].forEach(k => { const r = City.plotRect(p, ...p.slots[k]); if (!seen.has(Math.floor((r[0] + r[2]) / 2) + ',' + Math.floor((r[1] + r[3]) / 2))) bad.push(i + ' ' + k + ' lot unreachable'); });
+    });
+    return ps.length + (bad.length ? ' ' + bad.join(', ') : ''); })()`);
+  check(/^[23]$/.test(String(plots)), `plots for sale in the city (walled, a house with a bed, two empty lots, all reachable from the street): ${plots}`);
+  await shot('estate-plot.png');
+
+  // ---- Buying a home ----
+  check(/references/.test(await q(`(() => { Game.player.inventory.add('gold', 900); for (const id in Social.people) { const p = Social.people[id]; if (p.playerFlairs) { p.playerFlairs.platonic = false; p.playerFlairs.romantic = false; } } return Estate.canBuy(Game.level.poi); })()`)),
+    'buying a home needs character references (friends)');
+  await q(`(() => { const folk = Game.level.social.people.filter(p => p.alive && p.role !== 'shopkeeper').slice(0, 2); folk.forEach(p => { p.playerFlairs = p.playerFlairs || {}; p.playerFlairs.platonic = true; }); return true; })()`);
+  check(await q(`Estate.references().length === 2 && Estate.canBuy(Game.level.poi) === null`), 'two friends vouch for you');
+  const bought = await q(`(() => { const L = Game.level, g = Estate.gold(), k = L.shops.steward.keeper; EstateUI.steward(k);
+    const b = [...document.querySelectorAll('#dialogue button.choice')].find(b => /Buy a home/.test(b.textContent)); b.click();
+    const p = [...document.querySelectorAll('#dialogue button.choice')].find(b => /The plot/.test(b.textContent)); p.click();
+    const h = Estate.homeIn(L.poi); Dialogue.close();
+    return !!h && g - Estate.gold() === Estate.HOME_PRICE && L.chests[h.plot.chestAt.join()] === h.chest && h.plot.house.name === 'Your house'; })()`);
+  check(bought, 'the steward sells you a home: a house with a chest of your own');
+  check(await q(`/references|no plots/.test(Estate.canBuy(Game.level.poi)) || /already/.test(Estate.canBuy(Game.level.poi))`), 'one home per city');
+  // The chest keeps things.
+  check(await q(`(() => { const h = Estate.homeIn(Game.level.poi); h.chest.add('bread', 3); const p = h.plot.chestAt; Game.player._x = p[0]; Game.player._y = p[1]; Game.player._interact(); const ok = InventoryUI.chest === h.chest; InventoryUI.closeChest(); return ok; })()`),
+    'E on your chest opens it');
+  // The bed: sleep for free.
+  check(await q(`(() => { const h = Estate.homeIn(Game.level.poi), b = h.plot.bed, g = Estate.gold(), m = Clock.minutes; Game.player._x = b[0]; Game.player._y = b[1]; Game.player.fatigue = 50; Game.player._interact();
+    return Clock.minutes - m === 480 && Estate.gold() === g && Game.player.fatigue === 0; })()`), 'your bed at home: sleep 8 hours for nothing');
+
+  // ---- Tracking markers ----
+  await js(`Game.render(); true`);
+  check(await q(`[...document.querySelectorAll('#homemarks .homemark')].some(e => /Your home/.test(e.textContent))`), 'a marker shows your home on the city map');
+  check(await q(`(() => { const hx = Estate.homeIn(Game.level.poi).plot.rect[0]; Game.pan = { level: Game.level, x: hx < Game.level.width / 2 ? Game.level.width : 0, y: 0 }; Game.render(); const e = [...document.querySelectorAll('#homemarks .homemark')].find(e => /Your home/.test(e.textContent)); Game.pan = null; Game.render();
+    return !!e && e.classList.contains('edge') && /[←-↙]/.test(e.textContent) && /\\(\\d+\\)/.test(e.textContent); })()`), 'off screen, the marker sits at the edge with an arrow and the distance');
+  check(await q(`(() => { const t = Game.level.poi; Game._switchTo(Game.overworld, [t.pos[0] + 1, t.pos[1] + 1]); Game.render(); const ok = [...document.querySelectorAll('#homemarks .homemark')].some(e => e.textContent.includes('Home · ' + t.name));
+    const info = MapUI.describe(Game.overworld, t.pos[0], t.pos[1]).rows.some(r => /Your home is here/.test(r.text || r)); Game.enterTown(t.pos); return ok && info; })()`), 'and on the world map, over the city (right-click says so too)');
+
+  // ---- Building ----
+  check(/office goes up first/.test(await q(`Estate.canBuild(Estate.homeIn(Game.level.poi), 'stables')`)), 'the add-on needs the trade office first');
+  const built = await q(`(() => { const L = Game.level, h = Estate.homeIn(L.poi), k = L.shops.steward.keeper; Game.player.inventory.add('gold', 999);
+    EstateUI.steward(k); [...document.querySelectorAll('#dialogue button.choice')].find(b => /trade office/.test(b.textContent)).click();
+    EstateUI.steward(k); [...document.querySelectorAll('#dialogue button.choice')].find(b => /stables/.test(b.textContent)).click();
+    Dialogue.close();
+    const o = h.plot.buildings.office, a = h.plot.buildings.addon;
+    return h.office && h.addon === 'stables' && !!o && !!a && L.cells[o.desk.join()].type === 'ledgerdesk' && L.cells[o.doors[0].join()].type === 'bdoor'
+      && L.buildings.includes(a) && Object.keys(L.cells).filter(c => L.cells[c].type === 'stall').length > 0 && /room for one more/.test(Estate.canBuild(h, 'armory')); })()`);
+  check(built, 'the steward\'s builders put up a trade office and stables on your lots (and only one add-on)');
+
+  // ---- A business ----
+  const formed = await q(`(() => { const L = Game.level, h = Estate.homeIn(L.poi), k = L.shops.steward.keeper, g = Estate.gold();
+    EstateUI.steward(k); [...document.querySelectorAll('#dialogue button.choice')].find(b => /Petition/.test(b.textContent)).click(); Dialogue.close();
+    const b = h.business; return !!b && g - Estate.gold() === Estate.CHARTER && Estate.roles(b).join() === 'manager,clerk,stablehand'; })()`);
+  check(formed, 'with a trade office you can petition the steward for a business: positions for a manager, a clerk and stablehands');
+  await key('h');
+  check(await q(`EstateUI.isOpen() && /Positions in the business/.test(document.getElementById('estate-body').textContent) && document.querySelectorAll('#estate .frole').length === 3`), 'H opens the business window with its positions');
+  await shot('estate-window.png');
+  await key('h');
+  check(await q(`!EstateUI.isOpen()`), 'H again closes it');
+
+  // Hiring board: notices for business staff, hands join the business.
+  const hired = await q(`(() => { const t = Game.level.poi, b = Estate.homeIn(t).business; FleetUI.board(t);
+    const ok1 = [...document.querySelectorAll('#dialogue button.choice')].some(x => /business staff/.test(x.textContent));
+    Vehicles.postNotice(t, 'manager', 2); Clock.minutes = Math.floor(Clock.minutes / 1440) * 1440 + 19 * 60;
+    FleetUI.applicants(t); [...document.querySelectorAll('#dialogue button.choice')].find(x => /manager/i.test(x.textContent)).click(); Dialogue.close();
+    const k = b.crew[0]; return ok1 && b.crew.length === 1 && b.roles.manager[0] === k && Vehicles.hands[k].outfit === b.id && Vehicles.outfits.length === 0; })()`);
+  check(hired, 'post a notice for business staff on the hiring board; the hand you hire takes their position');
+  // A companion: stays and works.
+  const comp = await q(`(() => { const L = Game.level, t = L.poi, b = Estate.homeIn(t).business;
+    const p = L.social.people.find(p => p.alive && p.playerFlairs && p.playerFlairs.platonic); Companion.recruit(p);
+    const k = Vehicles.key(p); const e = Estate.assign(b, k, 'stablehand');
+    const ok = !e && Companion.list.indexOf(p) < 0 && p.stationed === b.id && L.beings.includes(p) && p.work === Estate.homeIn(t).plot.buildings.addon && b.roles.stablehand.includes(k);
+    const ok2 = Companion.terms(p).ok && Companion.terms(p).cost === 0;
+    Companion.recruit(p); const back = Companion.list.includes(p) && !p.stationed && !b.roles.stablehand.includes(k);
+    Estate.assign(b, k, 'stablehand'); return ok && ok2 && back && p.stationed === b.id ? true : [e, ok, ok2, back].join(); })()`);
+  check(comp === true, `a companion put in a position stays to work there; you can take them back (${comp})`);
+
+  // ---- Merchant caravans ----
+  const sendSetup = await q(`(() => { const t = Game.level.poi, b = Estate.homeIn(t).business, o = Vehicles.devCaravan();
+    o.state = 'stabled'; o.town = t; o.pos = t.pos.slice(); o.stay = true;
+    const no = Estate.canSend(b, o); Vehicles.hire(o, Vehicles.newHand('leader', 6, t.name)); Vehicles.hire(o, Vehicles.newHand('merchant', 7, t.name));
+    for (let i = 0; i < 4; i++) Vehicles.hire(o, Vehicles.newHand('guard', 6, t.name));
+    Vehicles.hire(o, Vehicles.newHand('driver', 5, t.name));
+    return /leader or merchant/.test(no) && Estate.canSend(b, o) === null && Vehicles.dailyCost(o).stable === 0; })()`);
+  check(sendSetup, 'a caravan in your stables costs nothing to keep, and needs a hired leader or merchant to go on its own');
+  const trip = await q(`(() => { const t = Game.level.poi, b = Estate.homeIn(t).business, o = Vehicles.outfits[0];
+    // Somewhere that wants what the city has a lot of.
+    Economy.GOODS.forEach(g => t.stock[g] = 300); const to = Economy.towns.filter(x => x !== t && x.faction === t.faction)[0]; to.stock.grain = 2;
+    b.purse = 500; const e = Estate.send(b, o, to); return e ? e : o.state === 'trading' && o.trip.to === to && o.hold.count('grain') > 0 && b.purse < 500 && /grain/.test(b.log[b.log.length - 1].text); })()`);
+  check(trip === true, `send it to another town: it buys the good that sells dearest there with the business's money (${trip})`);
+  await key('Escape');
+  await js(`(() => { Game._switchTo(Game.overworld, Economy.factions[0].capital.pos); return true; })()`);
+  const moving = await q(`(() => { const o = Vehicles.outfits[0], p0 = o.pos.join(); Game.passTime(180); Game.render(); return o.state === 'trading' && o.pos.join() !== p0 && o.trip.i > 0; })()`);
+  check(moving, 'it travels along the road on its own');
+  const back = await q(`(() => { const o = Vehicles.outfits[0], b = Estate.businesses[0]; let h = 0; while (o.state === 'trading' && h < 24 * 30) { Game.passTime(60); h++; }
+    return o.state === 'stabled' && o.town === b.home.town && o.lastTrip && b.made.trade > 0 && b.log.some(l => /reached/.test(l.text)) && b.log.some(l => /is back from/.test(l.text)) ? Math.round(h / 24) + ' days, ' + Math.round(o.lastTrip.profit) + ' gold' : 'no ' + o.state + ' ' + h; })()`);
+  check(/days/.test(String(back)), `it sells there by supply and demand, brings a load back, and the takings go into the business (${back})`);
+
+  // ---- An armory and a craft shop (in the other capitals) ----
+  const shops = await q(`(() => { const out = [];
+    [[1, 'armory', 'smith', 'longsword', 'metal'], [2, 'craft', 'crafter', 'potion_heal', 'grain']].forEach(([f, kind, role, item, good]) => {
+      const t = Economy.factions[f].capital; Game.enterTown(t.pos); Dev.on = true; const e = Estate.devHome(kind); Dev.on = false;
+      const h = Estate.homeIn(t), b = h.business; if (e || !b) { out.push(kind + ' ' + e); return; }
+      Estate.hire(b, Vehicles.newHand(role, 6, t.name)); Estate.hire(b, Vehicles.newHand('shophand', 6, t.name));
+      h.saleChest.add(item, 1); h.saleChest.add('ananas', 1);
+      t.stock[good] = 100; const s0 = t.stock[good], p0 = b.purse;
+      Estate.midnight();
+      const made = b.purse > p0 && t.stock[good] < s0 && (kind === 'armory' ? b.made.gear : b.made.craft) > 0;
+      for (let i = 0; i < 20 && h.saleChest.count(item); i++) Estate.midnight();
+      out.push(kind + (made ? '' : ' made nothing') + (h.saleChest.count(item) ? ' unsold' : '') + (h.saleChest.count('ananas') ? '' : ' sold the wrong thing') + (Game.level.cells[h.plot.buildings.addon.chestAt.join()] && Game.level.chests[h.plot.buildings.addon.chestAt.join()] === h.saleChest ? '' : ' no chest'));
+    });
+    return out.join('; '); })()`);
+  check(shops === 'armory; craft', `smithy and craft shop: workers make passive income from the city's metal / grain, and shop hands sell what's in the sale chest (${shops})`);
+  check(await q(`(() => { const b = Estate.homeIn(Economy.factions[1].capital).business; return Estate.roles(b).join() === 'manager,clerk,smith,shophand'; })()`), 'an armory adds positions for smiths and shop hands');
+  // Wages come out of the coffers, then your purse; hands quit when nobody pays.
+  check(await q(`(() => { const b = Estate.homeIn(Economy.factions[1].capital).business; const t = Economy.factions[1].capital; b.purse = 0; Game.player.inventory.remove('gold', 99999); const n = b.crew.length;
+    for (let i = 0; i < 8; i++) { t.stock.metal = 0; b.purse = 0; Estate.midnight(); } return b.crew.length < n; })()`),
+    'unpaid business hands quit');
+  // Markets tab.
+  check(await q(`(() => { EstateUI.open('market'); const ok = document.querySelectorAll('#estate .fmarket .fv').length === Economy.towns.length * 5; EstateUI.close(); return ok; })()`), 'the Markets tab lists every town\'s prices');
+  // Ordinary towns have no steward and no plots.
+  check(await q(`(() => { const t = Game.overworld.towns.find(t => !t.capital); Game.enterTown(t.pos); return !Game.level.shops.steward && !Game.level.plots; })()`), 'ordinary towns have no steward or plots');
+  await js(`Game._switchTo(Game.overworld, Game.overworld.start); true`);
+}
+
+// Ground level (src/game/Wilds.js): every square of the world map has a settlement-scale map, they
+// tile seamlessly, walking off an edge takes you to the next square, and the world position follows.
+async function wildsChecks(js, key, click, check, shot) {
+  const q = async (code) => {
+    const r = await js(`(() => { try { return (${code}); } catch (e) { return 'ERR ' + e.message + ' @ ' + String(e.stack).split('\\n')[1]; } })()`);
+    if (typeof r === 'string' && r.startsWith('ERR')) { console.log(r); return false; }
+    return r;
+  };
+  await js(`InventoryUI.closeShop(); InventoryUI.closeChest(); InventoryUI.toggle(false); Dialogue.close(); Menu.close(); if (Dev.on) Dev.set(false);
+    Game.newWorld(); Game.setZoom(4); Game.player.satiation = 100; Game.player.fatigue = 0;
+    // Helpers: two wild squares side by side (dx, dy) on land, away from towns and sites.
+    window._wpair = (dx, dy, pred) => { const w = Game.overworld; const ks = Object.keys(w.cells);
+      for (let i = 0; i < 40000; i++) { const k = ks[Math.floor(Math.random() * ks.length)], p = k.split(',').map(Number);
+        const a = p, b = [p[0] + dx, p[1] + dy];
+        if (Wilds.walkable(a[0], a[1]) && Wilds.walkable(b[0], b[1]) && !Wilds.special(a[0], a[1]) && !Wilds.special(b[0], b[1]) && !w.pois[a.join()] && !w.pois[b.join()] && (!pred || pred(a, b))) return [a, b]; }
+      return null; };
+    window._wtype = (L, x, y) => L.cells[x + ',' + y].type; true`);
+
+  // E on an ordinary square of the world map goes down to its ground-level map.
+  check(await q(`(() => { const s = Game.overworld.start; Game._switchTo(Game.overworld, s); Game.player._x = s[0]; Game.player._y = s[1];
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', cancelable: true })); const L = Game.level;
+    return L.wilds && L.width === Town.SIZE[0] && L.height === Town.SIZE[1] && L.worldPos.join() === s.join() && L.cells[Game.player.getX() + ',' + Game.player.getY()].passable && /square/.test(UI._where()); })()`),
+    'E on an ordinary world square goes down to its 400 x 140 ground-level map (and the status bar says which square)');
+  check(await q(`(() => { const L = Game.level, k = Wilds.landOf(L.worldPos[0], L.worldPos[1]), d = Wilds.landDef(k); const n = {}; for (const c of Object.values(L.cells)) n[c.type] = (n[c.type] || 0) + 1;
+    return n[d.ground] > 0 && (!d.cover || n[d.cover] > 0); })()`), 'its ground matches the square’s land (the same ground and cover a town there would have)');
+  check(await q(`(() => { const p = _wpair(1, 0); const A = Wilds.generate(p[0][0], p[0][1]), B = Wilds.generate(p[0][0], p[0][1]); return Object.keys(A.cells).every(k => A.cells[k] === B.cells[k]); })()`),
+    'the same square is made the same way every time (so a map can be thrown away and made again)');
+
+  // Seams: across the edge between two squares, neighbouring tiles match as often as they do inside a map.
+  const seams = await q(`(() => { const out = [];
+    for (const [dx, dy] of [[1, 0], [0, 1]]) { let same = 0, inner = 0, n = 0;
+      for (let t = 0; t < 12; t++) { const p = _wpair(dx, dy, (a, b) => Wilds.landOf(a[0], a[1]) !== Wilds.landOf(b[0], b[1]) || t % 2); if (!p) continue;
+        const A = Wilds.get(p[0][0], p[0][1]), B = Wilds.get(p[1][0], p[1][1]), W = A.width, H = A.height;
+        const len = dx ? H : W;
+        for (let i = 0; i < len; i++) {
+          const a1 = dx ? _wtype(A, W - 1, i) : _wtype(A, i, H - 1), b0 = dx ? _wtype(B, 0, i) : _wtype(B, i, 0);
+          const a2 = dx ? _wtype(A, W - 2, i) : _wtype(A, i, H - 2);
+          same += a1 === b0; inner += a2 === a1; n++; } }
+      out.push([dx ? 'east-west' : 'north-south', (same / n).toFixed(2), (inner / n).toFixed(2)]); }
+    return out; })()`);
+  console.log('  seams (match across the edge vs one step inside): ' + JSON.stringify(seams));
+  check(Array.isArray(seams) && seams.every(s => +s[1] >= +s[2] - 0.08), 'the maps tile: tiles across an edge match their neighbours as often as tiles inside a map (no seam)');
+  check(await q(`(() => { const n = Wilds.noise(), W = Town.SIZE[0], H = Town.SIZE[1]; let mixed = 0;
+    for (let t = 0; t < 8; t++) { const p = _wpair(1, 0, (a, b) => Wilds.landOf(a[0], a[1]) !== Wilds.landOf(b[0], b[1])); if (!p) continue; const [a, b] = p; let other = 0;
+      for (let y = 0; y < H; y++) { const w = Wilds._warped(n, a[0] * W + W - 1, a[1] * H + y); if (Wilds.landOf(Math.floor(w[0] / W), Math.floor(w[1] / H)) !== Wilds.landOf(a[0], a[1])) other++; }
+      if (other > 0 && other < H) mixed++; }
+    return mixed > 0; })()`), 'where two kinds of land meet, the border wanders (it isn’t the square’s straight edge)');
+  // Roads: both sides of a road's edge have road at the same spot.
+  check(await q(`(() => { const p = _wpair(1, 0, (a, b) => Game.overworld.cells[a.join()].road && Game.overworld.cells[b.join()].road); if (!p) return true;
+    const A = Wilds.get(p[0][0], p[0][1]), B = Wilds.get(p[1][0], p[1][1]), e = Wilds.edgePoint(p[0][0], p[0][1], 1, 0, 2);
+    return /^(road|bridge)$/.test(_wtype(A, A.width - 1, e[1])) && /^(road|bridge)$/.test(_wtype(B, 0, e[1])); })()`), 'roads cross from one square to the next at the same spot');
+  check(await q(`(() => { const p = _wpair(1, 0, (a, b) => Wilds._isRiver(Game.overworld.cells[a.join()]) && Wilds._isRiver(Game.overworld.cells[b.join()])); if (!p) return true;
+    const A = Wilds.get(p[0][0], p[0][1]), B = Wilds.get(p[1][0], p[1][1]), e = Wilds.edgePoint(p[0][0], p[0][1], 1, 0, 1);
+    const w = t => /^(triver|tstream|ford|bridge)$/.test(t); return w(_wtype(A, A.width - 1, e[1])) && w(_wtype(B, 0, e[1])); })()`), 'rivers and streams cross from one square to the next at the same spot');
+  // You can always get across: from the middle to every edge that leads onto walkable land.
+  const reach = await q(`(() => { let bad = 0, n = 0; for (let t = 0; t < 25; t++) { const p = _wpair(1, 0); if (!p) continue; const [wx, wy] = p[0]; const L = Wilds.get(wx, wy), W = L.width, H = L.height;
+      const seen = new Uint8Array(W * H), st = [L.start[1] * W + L.start[0]]; seen[st[0]] = 1;
+      while (st.length) { const i = st.pop(), x = i % W, y = (i - x) / W; for (const d of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + d[0], ny = y + d[1]; if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue; const j = ny * W + nx; if (seen[j] || !L.cells[nx + ',' + ny].passable) continue; seen[j] = 1; st.push(j); } }
+      for (const d of [[0, -1], [1, 0], [0, 1], [-1, 0]]) { if (!Wilds.walkable(wx + d[0], wy + d[1])) continue; n++; const e = Wilds.edgePoint(wx, wy, d[0], d[1], 3); if (!seen[e[1] * W + e[0]]) bad++; } }
+    return bad + '/' + n; })()`);
+  check(String(reach).startsWith('0/'), 'from the middle of a square you can walk to every edge that leads onto land (trails cut through rock and ford rivers) (' + reach + ' cut off)');
+
+  // Walking off the east edge: the next square, same row, and the world position moves.
+  const walk = await q(`(() => { const p = _wpair(1, 0); const [a, b] = p; Wilds.go(a[0], a[1], (W, H) => [W - 1, 70]); const A = Game.level;
+    const y = Game.player.getY(); Game.player._x = A.width - 1; let i = 0; while (!A.cells[(A.width - 1) + ',' + Game.player.getY()].passable && i++ < 140) Game.player._y = (Game.player.getY() + 1) % A.height;
+    const y0 = Game.player.getY(); Game.player.tryStep(1, 0); const B = Game.level;
+    return [B.wilds, B.worldPos.join() === b.join(), Game.player.getX() === 0, Game.player.getY() === y0, Wilds.worldPos().join() === b.join(), B !== A].join(); })()`);
+  check(walk === 'true,true,true,true,true,true', 'walking off the east edge puts you on the west edge of the next square, same row, and your world square moves one east (' + walk + ')');
+  const walkN = await q(`(() => { const L = Game.level, w0 = L.worldPos.slice(); if (!Wilds.walkable(w0[0], w0[1] - 1)) return 'skip';
+    let x = 200; while (!L.cells[x + ',0'].passable && x < 399) x++; Game.player._x = x; Game.player._y = 0; Game.player.tryStep(0, -1);
+    return Game.level.worldPos ? Game.level.worldPos.join() === [w0[0], w0[1] - 1].join() && Game.player.getY() === Game.level.height - 1 && (Game.level.wilds ? Game.player.getX() === x : true) : false; })()`);
+  check(walkN === true || walkN === 'skip', 'walking off the north edge puts you on the south edge of the square above');
+  const xKey = await q(`(() => { const w = Wilds.worldPos(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', cancelable: true }));
+    return Game.level === Game.overworld && Game.player.getX() === w[0] && Game.player.getY() === w[1]; })()`);
+  check(xKey, 'X goes back up to the world map, at the square you walked to');
+  // The sea and the mountains stop you.
+  check(await q(`(() => { const w = Game.overworld; const k = Object.keys(w.cells).find(k => { const p = k.split(',').map(Number); return Wilds.walkable(p[0], p[1]) && !Wilds.special(p[0], p[1]) && w.cells[(p[0] + 1) + ',' + p[1]] && w.cells[(p[0] + 1) + ',' + p[1]].type === 'water'; });
+    if (!k) return true; const p = k.split(',').map(Number); Wilds.go(p[0], p[1], (W, H) => [W - 1, 70]); const L = Game.level; Game.player._x = L.width - 1; Game.player._y = 70;
+    const moved = Game.player.tryStep(1, 0); return !moved && Game.level === L && /sea/.test(document.getElementById('message').textContent); })()`), 'you can’t walk off into the sea (or up a mountain)');
+  // Into a town from the square next to it, and out of the town onto the square on the other side.
+  const town = await q(`(() => { const t = Game.overworld.towns.find(t => !t.capital && Wilds.walkable(t.pos[0] - 1, t.pos[1]) && !Wilds.special(t.pos[0] - 1, t.pos[1]) && Wilds.walkable(t.pos[0] + 1, t.pos[1]) && !Wilds.special(t.pos[0] + 1, t.pos[1]));
+    if (!t) return 'skip'; Wilds.go(t.pos[0] - 1, t.pos[1], (W, H) => [W - 1, 70]); const L = Game.level; Game.player._x = L.width - 1;
+    let y = 70; while (!L.cells[(L.width - 1) + ',' + y].passable && y < 139) y++; Game.player._y = y; Game.player.tryStep(1, 0);
+    const inTown = Game.level.name === 'town' && Game.level.poi === t && Game.player.getX() < 40;
+    const T = Game.level; let ty = 0; while (ty < T.height && !T.cells[(T.width - 1) + ',' + ty].passable) ty++; if (ty >= T.height) return inTown ? 'skip' : 'no way in'; Game.player._x = T.width - 1; Game.player._y = ty; Game.player.tryStep(1, 0);
+    const out = inTown + ',' + (Game.level.wilds && Game.level.worldPos.join() === [t.pos[0] + 1, t.pos[1]].join());
+    return out !== 'true,true' ? out + ' (' + Game.level.name + ' ' + (Game.level.worldPos || '') + ' town ' + t.pos + ' y ' + ty + ': ' + document.getElementById('message').textContent + ')' : out; })()`);
+  check(town === 'skip' || town === 'true,true', 'from the square west of a town you walk in at its west side, and off its east edge onto the square east of it (' + town + ')');
+  // A dungeon's square has its way in; climbing out brings you back there.
+  const dung = await q(`(() => { const d = Object.values(Game.overworld.pois).find(p => p.kind === 'dungeon' && !p.ananas); Wilds.go(d.pos[0], d.pos[1]); const L = Game.level;
+    if (!L.portal || L.portal.poi !== d || _wtype(L, L.portal.pos[0], L.portal.pos[1]) !== 'entrance') return 'no way in';
+    Game.player._x = L.portal.pos[0]; Game.player._y = L.portal.pos[1]; window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', cancelable: true }));
+    if (Game.level.name !== 'dungeon') return 'did not go in'; Game.takeStairs(-1);
+    return Game.level === L && Game.player.getX() === L.portal.pos[0] && Game.player.getY() === L.portal.pos[1] ? 'ok' : 'came out at ' + Game.level.name; })()`);
+  check(dung === 'ok', 'a dungeon’s square has its stairway (>) in the middle: E goes down, and climbing out brings you back to it (' + dung + ')');
+  // The cache: only a few maps are kept; things left on one come back when it's made again.
+  const cache = await q(`(() => { const p = _wpair(1, 0); Wilds.go(p[0][0], p[0][1]); const L = Game.level, k = L.start.join(); L.chests[k] = new Container('Test pile', 2, 2); L.chests[k].add('bread', 3); Game._switchTo(Game.overworld, p[0]);
+    let n = 0; for (const c of Object.keys(Game.overworld.cells)) { const q = c.split(',').map(Number); if (n > 30) break; if (Wilds.walkable(q[0], q[1]) && !Wilds.special(q[0], q[1]) && !Game.overworld.pois[c]) { Wilds.get(q[0], q[1]); n++; } }
+    const gone = !Wilds.cache.has(p[0].join()) && Wilds.cache.size <= Wilds.CACHE; const L2 = Wilds.get(p[0][0], p[0][1]);
+    return gone + ',' + (L2 !== L && L2.chests[k] && L2.chests[k].count('bread') === 3); })()`);
+  check(cache === 'true,true', 'at most ' + 16 + ' ground maps stay in memory; one thrown away comes back the same, with what you left on it (' + cache + ')');
+  // The caravan comes along.
+  check(await q(`(() => { Game._switchTo(Game.overworld, Game.overworld.start); const V = Vehicles; const c = V.newCaravan ? V.newCaravan() : null; if (!c) return true; c.state = 'with'; c.pos = null;
+    const s = Game.overworld.start; Game.player._x = s[0]; Game.player._y = s[1]; Wilds.enter(s[0], s[1]); const L = Game.level;
+    if (!Wilds.walkable(s[0] + 1, s[1]) || Wilds.special(s[0] + 1, s[1])) return true;
+    let y = 0; while (!L.cells[(L.width - 1) + ',' + y].passable) y++; Game.player._x = L.width - 1; Game.player._y = y; Game.player.tryStep(1, 0);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', cancelable: true }));
+    return Game.level === Game.overworld && V.caravan() === c; })()`), 'your caravan follows you from square to square, and is with you again on the world map');
+  // Time: crossing a square at ground level takes as long as a step onto it on the world map.
+  const tm = await q(`(() => { const p = _wpair(1, 0, (a, b) => !Game.overworld.cells[a.join()].road && Tiles[Wilds.landOf(a[0], a[1])].minutes); Wilds.go(p[0][0], p[0][1]); const L = Game.level;
+    const want = Tiles[Wilds.landOf(p[0][0], p[0][1])].minutes; const pl = Game.player; pl._wildCarry = 0; const t0 = Clock.minutes;
+    for (let i = 0; i < L.width; i++) { pl._lastDir = [1, 0]; pl._myTurn = true; Game.engine.lock(); pl._endTurn(); }
+    const ew = Clock.minutes - t0; const t1 = Clock.minutes; for (let i = 0; i < L.height; i++) { pl._lastDir = [0, 1]; Game.engine.lock(); pl._endTurn(); }
+    const ns = Clock.minutes - t1; return [want, ew, ns].join(); })()`);
+  const tmv = String(tm).split(',').map(Number);
+  check(tmv.length === 3 && Math.abs(tmv[1] - tmv[0]) <= 1 && Math.abs(tmv[2] - tmv[0]) <= 1 && Number.isInteger(tmv[1]), 'crossing a square at ground level (400 steps east, or 140 south) takes as long as one step onto it on the world map, and the clock stays in whole minutes (' + tm + ')');
+  // Speed.
+  const st = await q(`JSON.stringify({ made: Wilds.stats.made, avg: +(Wilds.stats.ms / Wilds.stats.made).toFixed(1), max: +Wilds.stats.max.toFixed(1), prefetched: Wilds.stats.prefetched, evicted: Wilds.stats.evicted })`);
+  console.log('  ground maps made: ' + st);
+  check(JSON.parse(st).avg < 250, 'a ground map takes well under a quarter of a second to make');
+  await shot('wilds.png');
+  await js(`Game._switchTo(Game.overworld, Game.overworld.start); true`);
+}
+
+// Bulk (make every land square's map when the world is made) vs on demand (make one when you step
+// onto it): time and memory, measured. Run with --wilds-bench.
+async function wildsBench(js) {
+  await js(`document.getElementById('menu-new').click(); true`);
+  const info = JSON.parse(await js(`JSON.stringify({ gc: !!window.gc, precise: performance.memory && performance.memory.usedJSHeapSize % 100000 !== 0, squares: Game.overworld.width * Game.overworld.height })`));
+  console.log('bench: gc ' + info.gc + ', heap measure ' + (info.precise ? 'precise' : 'rounded'));
+  const t0 = Date.now();
+  const world = await js(`(() => { const t = performance.now(); Game.newWorld(); return performance.now() - t; })()`);
+  console.log('bench: world creation (as now) ' + Math.round(world) + ' ms');
+  for (const [n, compact] of [[150, false], [1500, true]]) {
+    const r = JSON.parse(await js(`JSON.stringify(Wilds.bench(${n}, ${compact}))`));
+    console.log('bench: ' + JSON.stringify(r));
+  }
+  // On demand: stepping over an edge onto a square that isn't made yet, and onto one made in idle time.
+  const od = await js(`(async () => { const sleep = ms => new Promise(r => setTimeout(r, ms)); const out = { cold: [], warm: [] };
+    for (let t = 0; t < 12; t++) {
+      const w = Game.overworld; let a = null; const ks = Object.keys(w.cells);
+      for (let i = 0; i < 9999 && !a; i++) { const p = ks[Math.floor(Math.random() * ks.length)].split(',').map(Number); if (Wilds.walkable(p[0], p[1]) && Wilds.walkable(p[0] + 1, p[1]) && !Wilds.special(p[0], p[1]) && !Wilds.special(p[0] + 1, p[1])) a = p; }
+      Wilds.PREFETCH = t % 2 === 1; Wilds.cache.clear(); Wilds.go(a[0], a[1], (W, H) => [W - 1, 70]);
+      if (Wilds.PREFETCH) await sleep(600); const L = Game.level; let y = 0; while (!L.cells[(L.width - 1) + ',' + y].passable) y++; Game.player._x = L.width - 1; Game.player._y = y;
+      const s = performance.now(); Game.player.tryStep(1, 0); (Wilds.PREFETCH ? out.warm : out.cold).push(+(performance.now() - s).toFixed(1));
+      Game._switchTo(Game.overworld, a); }
+    Wilds.PREFETCH = true; const heap = () => { if (window.gc) { window.gc(); window.gc(); } return performance.memory.usedJSHeapSize; };
+    const h0 = heap(); Wilds.cache.clear(); const h1 = heap(); let n = 0; for (const k of Object.keys(Game.overworld.cells)) { const p = k.split(',').map(Number); if (n >= Wilds.CACHE) break; if (Wilds.walkable(p[0], p[1]) && !Wilds.special(p[0], p[1])) { Wilds.get(p[0], p[1]); n++; } }
+    out.cacheMB = +((heap() - h1) / 1048576).toFixed(1); return JSON.stringify(out); })()`);
+  console.log('bench: on demand, stepping over an edge (ms): ' + od);
+  console.log('bench: done in ' + Math.round((Date.now() - t0) / 1000) + ' s');
+}

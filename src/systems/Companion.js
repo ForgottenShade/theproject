@@ -36,6 +36,7 @@ var Companion = {
   // Can p join you, and on what terms? Returns { ok, cost, why }.
   terms: function (p) {
     if (p.companion) { return { ok: false, why: "already with you" }; }
+    if (p.stationed) { return this.list.length >= this.MAX ? { ok: false, why: "you already have " + this.MAX + " companions" } : { ok: true, cost: 0 }; } // working for your business
     if (p.captive) { return { ok: true, cost: 0 }; }                       // rescued from a dungeon (src/systems/Quests.js)
     if (typeof Dev !== "undefined" && Dev.on) { return { ok: true, cost: 0, dev: true }; } // dev mode: anyone, free
     if (p.role === "shopkeeper" || p.role === "leader" || p.role === "soldier") { return { ok: false, why: "they can't leave their post" }; }
@@ -56,6 +57,7 @@ var Companion = {
       if (inv.count("gold") < t.cost) { UI.show(p.name + " wants " + t.cost + " gold to come along. You have " + inv.count("gold") + "."); return false; }
       inv.remove("gold", t.cost);
     }
+    if (p.stationed && typeof Estate !== "undefined") { Estate.release(p, true); } // leaves your business to come along
     p.companion = true;
     p.first = p.first || p.name.split(" ")[0];
     p.homeLevel = p.homeLevel || p.level;

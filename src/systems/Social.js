@@ -641,7 +641,7 @@ var Social = {
 
   // Children stay home, adults work (a field or a shop), the elderly retire.
   _setRole: function (p) {
-    if (p.companion || p.captive) { return; }
+    if (p.companion || p.captive || p.stationed) { return; }
     if (p.role === "shopkeeper" || p.role === "leader" || p.role === "soldier") { return; }
     var a = this.age(p);
     var s = p.level.social;
@@ -720,7 +720,7 @@ var Social = {
   // Each unordered pair is looked at once (i < j), and `met` stops a second one the same day.
   proximityTick: function (level, hour) {
     var s = level.social, day = Clock.day();
-    var live = s.people.filter(function (p) { return p.alive && !p.companion && !p.captive; });
+    var live = s.people.filter(function (p) { return p.alive && !p.companion && !p.captive && !p.stationed; });
     var pos = live.map(function (p) { return Social.where(p, hour); });
     var r2 = this.RADIUS * this.RADIUS, n = 0;
     for (var i = 0; i < live.length; i++) {
@@ -746,7 +746,7 @@ var Social = {
       if (p.role !== "leader" && p.role !== "soldier") { self._setRole(p); }
     });
     live.forEach(function (p) {
-      if (p.companion || p.captive) { return; } // on the road with you: their fate is in your hands (src/systems/Companion.js)
+      if (p.companion || p.captive || p.stationed) { return; } // on the road with you: their fate is in your hands (src/systems/Companion.js)
       if (self.rand() < self._daily(self.deathChance(self.age(p)))) { self.die(p); }
     });
     // A day on the road together keeps a companion fond of you.
@@ -755,7 +755,7 @@ var Social = {
     // Full rate until the houses are ~75% full, then slowing to none at 105%.
     var room = Math.max(0, Math.min(1, (1.05 - live.length / (s.homes.length * this.PER_HOME)) * 3.3));
     live.forEach(function (m) {
-      if (m.sex !== "f" || m.companion || m.captive) { return; }
+      if (m.sex !== "f" || m.companion || m.captive || m.stationed) { return; }
       var age = self.age(m);
       if (age < self.FERTILE[0] || age > self.FERTILE[1]) { return; }
       if (self.today() - m.lastBirth < self.BIRTH_GAP * self.YEAR_DAYS) { return; }

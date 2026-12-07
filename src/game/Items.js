@@ -102,6 +102,8 @@ var Items = {
     { id: "hot_meal", name: "Hot Stew", glyph: "%", color: "#d07a3a", category: "Food", rarity: "common", maxStack: 5, desc: "The tavern's stew of the day. Very filling." },
     // Camping
     { id: "camp_kit", name: "Camping Kit", glyph: "&", color: "#9ac070", category: "Tool", rarity: "common", maxStack: 1, desc: "Bedroll and tent. Double-click in your bag to sleep 8 hours." },
+    // Feed for horses and donkeys (src/systems/Vehicles.js): a horse eats a bale a day, a donkey half.
+    { id: "fodder", name: "Bale of Fodder", glyph: "\u2591", color: "#d8c070", category: "Supply", rarity: "common", maxStack: 20, desc: "Hay and oats. A horse eats a bale a day, a donkey half, unless they can graze." },
     // Trade goods (prices float with supply and demand, see src/systems/Economy.js)
     { id: "grain",  name: "Sack of Grain",   glyph: "\u2234", color: "#e8d070", category: "Trade", rarity: "common", maxStack: 50, desc: "Wheat and maize. Towns need it to grow." },
     { id: "stone",  name: "Block of Stone",  glyph: "\u25a0", color: "#b8b0a0", category: "Trade", rarity: "common", maxStack: 50, desc: "Cut stone for houses and castle walls." },
@@ -139,7 +141,7 @@ var Items = {
     spellbook: 50, bread: 0.02, apple: 0.01, cheese: 0.1, dried_meat: 0.1, rations: 0.5, waterskin: 0.2, ale: 0.04,
     wine: 2, hot_meal: 0.3, gold: 1, silver_ring: 25, ruby: 100, emerald: 100, sapphire: 100, amulet: 1000,
     torch: 0.01, rope: 1, lockpick: 5, iron_key: 1, bandage: 0.1, camp_kit: 3,
-    grain: 4, stone: 6, metal: 20, luxury: 50
+    grain: 4, stone: 6, metal: 20, luxury: 50, fodder: 0.3
   },
 
   // How much of the satiation bar (0-100) each food or drink fills.
@@ -160,7 +162,7 @@ var Items = {
     boost.uncommon += 0.6 * d; boost.rare += 1.5 * d; boost.epic += 2.5 * d;
     var weights = {};
     this.list.forEach(function (item) {
-      if (item.category !== "Quest" && item.category !== "Trade") { weights[item.id] = Items.RARITY[item.rarity].weight * boost[item.rarity]; }
+      if (item.category !== "Quest" && item.category !== "Trade" && item.category !== "Supply") { weights[item.id] = Items.RARITY[item.rarity].weight * boost[item.rarity]; }
     });
     return this.get(ROT.RNG.getWeightedValue(weights));
   },

@@ -23,11 +23,12 @@
 //   - Each town has businesses for the goods it makes: a granary (and more fields) for grain, a
 //     stonecutter's yard for stone, a smelter for metal, a weavers' hall for luxury goods.
 //   - The general store also buys and sells the four trade goods at the town's market price.
-//   - A capital is twice the area of a town, with a walled castle in the middle: a courtyard where
-//     the soldiers drill (one guard shown for every 4 soldiers) and a keep where the faction's
-//     leader sits on the throne.
+//   - A capital is twice the area of a town, with a castle in the middle (src/game/Castle.js): moat,
+//     towers, an outer bailey where the soldiers drill (one guard shown for every 4 soldiers), an inner
+//     ward and a keep where the faction's leader sits on the throne.
+// Upper floors, windows and lamplight: src/game/Floors.js.
 var Town = {
-  SIZE: [200, 70], // a capital is twice the area (sqrt 2 times as wide and as tall)
+  SIZE: [400, 140], // a capital is twice the area (sqrt 2 times as wide and as tall)
 
   // What a town's land looks like, by the kind of land it stands on (Biomes.LAND).
   //   ground / cover: the base tile and what grows on it; fill: how much cover (0.3+ grows in clumps,
@@ -49,7 +50,12 @@ var Town = {
     swamp:      { ground: "mud", cover: "mangrove", fill: 0.42, pools: 10, pool: "marsh", field: "paddy" },
     island:     { ground: "sand", cover: "palm", fill: 0.1 },
     glacier:    { ground: "ice", cover: "snow", fill: 0.3 },
-    erg:        { ground: "sand", cover: "dune", fill: 0.35 }
+    erg:        { ground: "sand", cover: "dune", fill: 0.35 },
+    jhill:      { ground: "jgrass", cover: "jtree", fill: 0.42, cover2: "boulder", fill2: 0.05, field: "terrace" },
+    shill:      { ground: "drygrass", cover: "boulder", fill: 0.07, cover2: "acacia", fill2: 0.04 },
+    fhill:      { ground: "grass", cover: "tree", fill: 0.45, cover2: "boulder", fill2: 0.05 },
+    thill:      { ground: "snow", cover: "pine", fill: 0.42, cover2: "boulder", fill2: 0.05 },
+    uhill:      { ground: "snow", cover: "boulder", fill: 0.08, cover2: "shrub", fill2: 0.06, field: "frost" }
   },
   // How fields look in some lands: [ch, fg, bg].
   FIELD_LOOKS: {
@@ -76,6 +82,7 @@ var Town = {
 
   _try: function (W, H, name, poi, attempt) {
     var cells = {};
+    City.setBiome(poi.biome); // gardens planted for the land (src/game/City.js)
     var goods = poi.goods || [];
 
     // 1. Background: the ground and what grows on it, for this town's kind of land.
@@ -105,82 +112,100 @@ var Town = {
     //    become a road all the way round. Each room exit becomes the building door next to it.
     //    The town proper is a cluster in the middle of the map (the core); hamlets and lone farms are
     //    scattered round it further out (step 5).
-    var cw = Math.round(W * (poi.capital ? 0.6 : 0.55)), ch = Math.round(H * 0.68);
-    var ox = Math.floor((W - cw) / 2), oy = Math.floor((H - ch) / 2);
-    var core = { left: ox, top: oy, right: ox + cw - 1, bottom: oy + ch - 1 };
-    var digger = new ROT.Map.Digger(cw - 2, ch - 2, { roomWidth: [7, 12], roomHeight: [5, 8], corridorLength: [3, 12], dugPercentage: 0.3 });
-    var open = [];
-    digger.create(function (x, y, v) { if (!v) { open.push([x + ox + 1, y + oy + 1]); } });
-    open.forEach(function (p) { cells[p[0] + "," + p[1]] = Tiles.make("road", p[0], p[1]); });
-
-    var rooms = digger.getRooms();
-    if (rooms.length < 6) { return null; }
-    var buildings = rooms.map(function (room) {
-      var L = room.getLeft() + ox + 1, R = room.getRight() + ox + 1, T = room.getTop() + oy + 1, B = room.getBottom() + oy + 1;
-      var b = { left: L + 1, right: R - 1, top: T + 1, bottom: B - 1, inside: [], doors: [] };
-      for (var rx = L - 1; rx <= R + 1; rx++) {
-        for (var ry = T - 1; ry <= B + 1; ry++) {
-          var ring = rx < L || rx > R || ry < T || ry > B;
-          var inside = rx >= b.left && rx <= b.right && ry >= b.top && ry <= b.bottom;
-          var type = ring ? "road" : inside ? "floor" : "bwall";
-          cells[rx + "," + ry] = Tiles.make(type, rx, ry);
-          if (inside) { b.inside.push([rx, ry]); }
-        }
-      }
-      room.getDoors(function (dx, dy) {
-        var x = dx + ox + 1, y = dy + oy + 1;
-        // One step in from the old door, onto the new wall; not on a corner.
-        if (y < T) { y = T; } else if (y > B) { y = B; } else if (x < L) { x = L; } else if (x > R) { x = R; }
-        if ((x === L || x === R) && (y === T || y === B)) {
-          if (y === T || y === B) { x = Math.min(Math.max(x, L + 1), R - 1); }
-        }
-        b.doors.push([x, y]);
-      });
-      b.area = b.inside.length;
-      return b;
-    });
-    // A capital: clear the middle of the map for the castle, with a road all round it.
-    var castle = null;
+    var castle = null, city = null, cityWork = [];
     if (poi.capital) {
-      var cw = 30, chh = 14;
-      var x0 = Math.floor(W / 2 - cw / 2), y0 = Math.floor(H / 2 - chh / 2), x1 = x0 + cw - 1, y1 = y0 + chh - 1;
-      var hit = function (b) { return b.right + 2 >= x0 - 2 && b.left - 2 <= x1 + 2 && b.bottom + 2 >= y0 - 2 && b.top - 2 <= y1 + 2; };
-      buildings.filter(hit).forEach(function (b) {
-        for (var gx = b.left - 2; gx <= b.right + 2; gx++) {
-          for (var gy = b.top - 2; gy <= b.bottom + 2; gy++) { cells[gx + "," + gy] = Tiles.make(land.ground, gx, gy); }
-        }
+      // A capital is a planned city round its castle (src/game/City.js): a central square, avenues,
+      // streets and alleys, and districts for trade, homes, production, the garrison and the temples.
+      var ccw = Math.round(W * 0.72), cch = Math.round(H * 0.76);
+      var cox = Math.floor((W - ccw) / 2), coy = Math.floor((H - cch) / 2);
+      var core = { left: cox, top: coy, right: cox + ccw - 1, bottom: coy + cch - 1 };
+      city = City.build(cells, W, H, core, land);
+      if (!city) { return null; }
+      var parts = City.assign(city, goods);
+      if (!parts) { return null; }
+      var cr = city.castleRect;
+      // The castle (src/game/Castle.js): a moat, curtain walls with towers, an outer bailey with its
+      // own buildings, an inner ward and a keep with upper floors.
+      castle = Castle.build(cells, cr[0], cr[1], cr[2], cr[3], { kind: "castle" });
+      if (!castle) { return null; }
+      var buildings = city.buildings, tavern = parts.tavern, smith = parts.smith, store = parts.store, businesses = parts.businesses;
+      var stables = parts.stables, homes = parts.homes;
+      cityWork = parts.work;
+      buildings.forEach(function (b) {
+        b.doors.forEach(function (d) { cells[d[0] + "," + d[1]] = Tiles.make("bdoor", d[0], d[1]); });
       });
-      buildings = buildings.filter(function (b) { return !hit(b); });
-      for (var zx = x0 - 2; zx <= x1 + 2; zx++) {
-        for (var zy = y0 - 2; zy <= y1 + 2; zy++) { cells[zx + "," + zy] = Tiles.make("road", zx, zy); }
-      }
-      castle = this._castle(cells, x0, y0, x1, y1);
+      stables.kind = "stables"; stables.name = "Stables";
+      tavern.kind = "tavern"; tavern.name = "The Prickly Pineapple";
+      smith.kind = "blacksmith"; smith.name = "Forge";
+      store.kind = "general"; store.name = "General Store";
+      // The steward's office (src/systems/Estate.js): property in the city, and trade.
+      var steward = parts.steward;
+      steward.kind = "steward"; steward.name = "Steward's Office";
+      // The plots for sale, with their houses (walled off from the rest; nobody lives there yet).
+      city.plots.forEach(function (p) { buildings.push(p.house); });
+    } else {
+      var cw = Math.round(W * 0.55), ch = Math.round(H * 0.68);
+      var ox = Math.floor((W - cw) / 2), oy = Math.floor((H - ch) / 2);
+      var core = { left: ox, top: oy, right: ox + cw - 1, bottom: oy + ch - 1 };
+      var digger = new ROT.Map.Digger(cw - 2, ch - 2, { roomWidth: [8, 15], roomHeight: [5, 9], corridorLength: [4, 16], dugPercentage: 0.24 });
+      var open = [];
+      digger.create(function (x, y, v) { if (!v) { open.push([x + ox + 1, y + oy + 1]); } });
+      open.forEach(function (p) { cells[p[0] + "," + p[1]] = Tiles.make("road", p[0], p[1]); });
+
+      var rooms = digger.getRooms();
+      if (rooms.length < 6) { return null; }
+      var buildings = rooms.map(function (room) {
+        var L = room.getLeft() + ox + 1, R = room.getRight() + ox + 1, T = room.getTop() + oy + 1, B = room.getBottom() + oy + 1;
+        var b = { left: L + 1, right: R - 1, top: T + 1, bottom: B - 1, inside: [], doors: [] };
+        for (var rx = L - 1; rx <= R + 1; rx++) {
+          for (var ry = T - 1; ry <= B + 1; ry++) {
+            var ring = rx < L || rx > R || ry < T || ry > B;
+            var inside = rx >= b.left && rx <= b.right && ry >= b.top && ry <= b.bottom;
+            var type = ring ? "road" : inside ? "floor" : "bwall";
+            cells[rx + "," + ry] = Tiles.make(type, rx, ry);
+            if (inside) { b.inside.push([rx, ry]); }
+          }
+        }
+        room.getDoors(function (dx, dy) {
+          var x = dx + ox + 1, y = dy + oy + 1;
+          // One step in from the old door, onto the new wall; not on a corner.
+          if (y < T) { y = T; } else if (y > B) { y = B; } else if (x < L) { x = L; } else if (x > R) { x = R; }
+          if ((x === L || x === R) && (y === T || y === B)) {
+            if (y === T || y === B) { x = Math.min(Math.max(x, L + 1), R - 1); }
+          }
+          b.doors.push([x, y]);
+        });
+        b.area = b.inside.length;
+        return b;
+      });
+      // Doors go in after all the walls.
+      buildings.forEach(function (b) {
+        b.doors.forEach(function (d) { cells[d[0] + "," + d[1]] = Tiles.make("bdoor", d[0], d[1]); });
+      });
+
+      buildings.sort(function (a, b) { return b.area - a.area; });
+      var tavern = buildings[0], smith = buildings[1], store = buildings[2];
+      if (buildings.length < 5 + goods.length) { return null; }
+      var businesses = goods.map(function (g, i) {
+        var b = buildings[3 + i];
+        var def = Town.BUSINESS[g];
+        b.kind = def.kind; b.name = def.name; b.good = g;
+        return b;
+      });
+      // The stables (horses, donkeys, carts: src/systems/Vehicles.js): the next biggest building.
+      var stables = buildings[3 + goods.length];
+      stables.kind = "stables"; stables.name = "Stables";
+      var homes = buildings.slice(4 + goods.length, 4 + goods.length + 12);
+      tavern.kind = "tavern"; tavern.name = "The Prickly Pineapple";
+      smith.kind = "blacksmith"; smith.name = "Forge";
+      store.kind = "general"; store.name = "General Store";
+      homes.forEach(function (h) { h.kind = "home"; h.cluster = "town"; });
     }
-
-    // Doors go in after all the walls.
-    buildings.forEach(function (b) {
-      b.doors.forEach(function (d) { cells[d[0] + "," + d[1]] = Tiles.make("bdoor", d[0], d[1]); });
-    });
-
-    buildings.sort(function (a, b) { return b.area - a.area; });
-    var tavern = buildings[0], smith = buildings[1], store = buildings[2];
-    if (buildings.length < 4 + goods.length) { return null; }
-    var businesses = goods.map(function (g, i) {
-      var b = buildings[3 + i];
-      var def = Town.BUSINESS[g];
-      b.kind = def.kind; b.name = def.name; b.good = g;
-      return b;
-    });
-    var homes = buildings.slice(3 + goods.length, 3 + goods.length + (poi.capital ? 14 : 7));
-    tavern.kind = "tavern"; tavern.name = "The Prickly Pineapple";
-    smith.kind = "blacksmith"; smith.name = "Forge";
-    store.kind = "general"; store.name = "General Store";
-    homes.forEach(function (h) { h.kind = "home"; h.cluster = "town"; });
 
     var level = {
       name: "town", townName: name, width: W, height: H, cells: cells, chests: {}, fog: false, outdoor: true,
       minutesPerTurn: 1, exitOnEdge: true, beings: [], buildings: buildings, shops: {}, fields: [],
-      poi: poi, castle: castle, businesses: businesses
+      poi: poi, castle: castle, businesses: businesses, city: city
     };
 
     // 3. Furniture and shopkeepers. A shopkeeper stands at a spot inside, near the middle.
@@ -197,6 +222,18 @@ var Town = {
     if (!tavern.beds.length) { return null; }
     var hc = [tavern.right, tavern.bottom];
     if (!isDoorSide(tavern, hc)) { furnish(tavern, "hearth", hc); }
+    // The hiring board on the tavern wall (bottom-left corner inside).
+    var nb = tavern.inside.filter(function (c) {
+      return (c[0] === tavern.left || c[0] === tavern.right || c[1] === tavern.bottom) && !isDoorSide(tavern, c) && cells[c[0] + "," + c[1]].type === "floor";
+    })[0];
+    if (!nb) { return null; }
+    furnish(tavern, "noticeboard", nb); tavern.board = nb;
+    // Stables: stalls along the top wall, hay in a corner, the stablemaster's desk in the middle.
+    for (var sx2 = stables.left; sx2 <= stables.right; sx2 += 2) {
+      if (!isDoorSide(stables, [sx2, stables.top])) { furnish(stables, "stall", [sx2, stables.top]); }
+    }
+    var hy = [stables.right, stables.bottom];
+    if (!isDoorSide(stables, hy)) { furnish(stables, "hay", hy); }
     var ac = [smith.left + 1, smith.top + 1];
     if (!isDoorSide(smith, ac)) { furnish(smith, "anvil", ac); }
     // Businesses: a row of their equipment (grain bins, stone blocks, furnaces, looms) along the top wall.
@@ -207,17 +244,31 @@ var Town = {
       }
     });
 
-    [tavern, smith, store].forEach(function (b) {
+    var desk = Town._centerSpot({ cells: cells }, stables);
+    if (!desk) { return null; }
+    furnish(stables, "stabledesk", desk);
+    level.stables = { building: stables, desk: desk };
+    var counters = city ? [tavern, smith, store, steward] : [tavern, smith, store];
+    counters.forEach(function (b) {
       level.shops[b.kind] = Shops.create(b.kind, b.name, null); // the keeper is picked from the townsfolk below
-      if (b.kind === "general" && poi.stock) { Shops.withMarket(level.shops[b.kind], Economy.townMarket(poi)); }
+      if ((b.kind === "general" || b.kind === "steward") && poi.stock) { Shops.withMarket(level.shops[b.kind], Economy.townMarket(poi)); }
     });
+    if (city) {
+      // The steward's desk across the middle of the office, the steward behind it.
+      var sd = Town._centerSpot({ cells: cells }, steward);
+      if (!sd) { return null; }
+      steward.desk = [sd[0], sd[1] + (sd[1] + 1 <= steward.bottom ? 1 : -1)];
+      if (!isDoorSide(steward, steward.desk)) { furnish(steward, "stewarddesk", steward.desk); }
+      level.plots = city.plots;
+      level.plots.forEach(function (p, i) { p.index = i; p.town = poi; });
+    }
 
     // 4. Fields on open grass just round the town.
-    var nFields = (goods.indexOf("grain") >= 0 ? 5 : 2) + (land.fields || 0) + (poi.farmland > 4 && biome !== "farmland" ? 2 : 0);
-    for (var f = 0; f < 150 && level.fields.length < nFields; f++) {
-      var fw = ROT.RNG.getUniformInt(6, 10), fh = ROT.RNG.getUniformInt(3, 5);
-      var fx = ROT.RNG.getUniformInt(Math.max(2, core.left - 14), Math.min(W - fw - 3, core.right + 4)),
-        fy = ROT.RNG.getUniformInt(Math.max(2, core.top - 8), Math.min(H - fh - 3, core.bottom + 3));
+    var nFields = 2 * ((goods.indexOf("grain") >= 0 ? 5 : 2) + (land.fields || 0) + (poi.farmland > 4 && biome !== "farmland" ? 2 : 0));
+    for (var f = 0; f < 300 && level.fields.length < nFields; f++) {
+      var fw = ROT.RNG.getUniformInt(7, 13), fh = ROT.RNG.getUniformInt(3, 6);
+      var fx = ROT.RNG.getUniformInt(Math.max(2, core.left - 28), Math.min(W - fw - 3, core.right + 8)),
+        fy = ROT.RNG.getUniformInt(Math.max(2, core.top - 16), Math.min(H - fh - 3, core.bottom + 6));
       if (this._clear(cells, fx - 1, fy - 1, fw + 2, fh + 2)) {
         var field = { left: fx, top: fy, right: fx + fw - 1, bottom: fy + fh - 1, inside: [], cluster: "town" };
         for (var cx = fx; cx < fx + fw; cx++) {
@@ -251,10 +302,12 @@ var Town = {
     if (!path.length) { return null; }
     path.forEach(function (p) { if (cells[p[0] + "," + p[1]].type !== "road") { cells[p[0] + "," + p[1]] = Tiles.make("road", p[0], p[1]); } });
     level.start = [0, target[1]];
+    // Gardens, groves, wells, statues and little fountains in the open ground beside the streets.
+    if (!city) { level.greens = this._townGreen(cells, core); }
 
     // 5. Hamlets (a few houses round a field or two) and lone farmsteads further out, each joined
     //    to the town by a road. Their people farm the fields next door.
-    var out = this._outskirts(cells, W, H, core, poi.capital ? 4 : 3, poi.capital ? 3 : 2);
+    var out = this._outskirts(cells, W, H, core, poi.capital ? 7 : 5, poi.capital ? 5 : 4);
     if (out.homes.length < 3 || !out.fields.length) { return null; } // too cramped for the outskirts: try again
     out.fields.forEach(function (fl) { level.fields.push(fl); });
     out.homes.forEach(function (h) { homes.push(h); buildings.push(h); });
@@ -262,10 +315,10 @@ var Town = {
 
     // Townsfolk: a family in every home (src/systems/Social.js), working at a shop or in a field.
     // Three grown-ups from different families keep the tavern, the forge and the store.
-    var jobs = level.fields.concat([tavern, smith, store]).concat(businesses).concat(businesses);
+    var jobs = level.fields.concat(counters).concat(businesses).concat(businesses).concat(cityWork);
     var people = Social.populate(level, homes, jobs);
     var keepers = [];
-    [tavern, smith, store].forEach(function (b) {
+    counters.forEach(function (b) {
       var fit = people.filter(function (p) {
         var a = Social.age(p);
         return a >= 20 && a < 60 && p.role !== "shopkeeper" && !keepers.some(function (k) { return k.home === p.home; });
@@ -279,7 +332,7 @@ var Town = {
       b.keeper = keeper;
       keepers.push(keeper);
     });
-    if (keepers.length < 3) { return null; }
+    if (keepers.length < counters.length) { return null; }
 
     // The castle: the leader on the throne, and guards in the courtyard.
     if (castle) {
@@ -297,6 +350,10 @@ var Town = {
     if (water && !this._river(level, cells, W, H, water)) { return null; }
     // A lake or the sea along one side, if the town is on the shore.
     if (poi.shore && attempt < 25 && !this._shore(level, cells, W, H, poi.shore)) { return null; }
+    // A port: a quay and piers with berths on the sea or a lake, or a jetty on the river, and a shipyard.
+    if (poi.port && !this._harbour(level, cells, W, H, poi) && attempt < 25) { return null; }
+    // Where your caravan waits in town: outside the stables door.
+    level.stables.yard = this._outside(cells, stables);
     level.biome = biome;
     level.shore = poi.shore || null;
     // Fields look like the land's (terraces, rice paddies, irrigated plots...).
@@ -305,8 +362,48 @@ var Town = {
       level.fields.forEach(function (f) { f.inside.forEach(function (c) { var fc = cells[c[0] + "," + c[1]]; fc.ch = look[0]; fc.fg = look[1]; fc.bg = look[2]; }); });
     }
 
+    // 7. Upstairs and windows (src/game/Floors.js): some houses have a floor above (bedrooms), the
+    //    tavern has rooms upstairs with beds to rent, the store a storeroom; the castle's towers, walls
+    //    and keep have their own. Windows in every building; lamplight falls out of them at night.
+    this._upstairs(level, cells, tavern, store, city ? homes.concat(city.buildings.filter(function (b) { return b.kind === "house"; })) : homes, poi);
+    Floors.windows(level, level.buildings);
+    if (castle) { Castle.floors(level, castle); }
+    Floors.build(level);
+
     level.freeCellsAll = Object.keys(cells).filter(function (k) { return cells[k].passable; });
     return level;
+  },
+
+  // Which buildings get an upper floor, and where their stairs go (an inside corner away from the door).
+  UPSTAIRS: 0.35, // the share of homes with an upper floor
+  CITY_HOMES: 36, // families in a capital's houses (the other houses are lived in by people you don't meet)
+  _upstairs: function (level, cells, tavern, store, homes, poi) {
+    var pick = function (b) {
+      var corners = [[b.right, b.top], [b.left, b.top], [b.right, b.bottom], [b.left, b.bottom], [b.right - 1, b.top], [b.left + 1, b.top]];
+      return corners.filter(function (c) {
+        var cell = cells[c[0] + "," + c[1]];
+        return cell && cell.type === "floor" && !b.doors.some(function (d) { return Math.abs(d[0] - c[0]) <= 1 && Math.abs(d[1] - c[1]) <= 1; });
+      })[0] || (function () { // corners full of furniture: any clear floor square away from the doors
+        for (var y = b.top; y <= b.bottom; y++) { for (var x = b.right; x >= b.left; x--) {
+          var cell = cells[x + "," + y];
+          if (cell && cell.type === "floor" && !b.doors.some(function (d) { return Math.abs(d[0] - x) <= 1 && Math.abs(d[1] - y) <= 1; })) { return [x, y]; }
+        } }
+        return null;
+      })();
+    };
+    var add = function (b, o) {
+      if (b.right - b.left < 3 || b.bottom - b.top < 2) { return false; }
+      var s = pick(b);
+      if (!s) { return false; }
+      b.upstairs = s;
+      Floors.plan(level, Object.assign({ kind: "room", rect: [b.left - 1, b.top - 1, b.right + 1, b.bottom + 1], stairs: s, floors: 1, name: b.name || "House" }, o));
+      return true;
+    };
+    add(tavern, { beds: 4, rentable: true, split: true, name: "Rooms above " + tavern.name });
+    if (ROT.RNG.getUniform() < 0.5) { add(store, { shelves: 5, name: "Storeroom" }); }
+    var share = this.UPSTAIRS * (poi.capital ? 1.3 : 1), n = 0;
+    homes.forEach(function (h) { if (ROT.RNG.getUniform() < share && add(h, { beds: 2 + Math.floor(ROT.RNG.getUniform() * 2), split: h.right - h.left > 10 })) { n++; } });
+    if (!n && homes.length) { homes.some(function (h) { return add(h, { beds: 2 }); }); } // at least one house in every town
   },
 
   // Where to put the cover: clumps grown with ROT.Map.Cellular for 0.3 and up, scattered below that.
@@ -347,6 +444,149 @@ var Town = {
     return this._allReachable(level, cells);
   },
 
+  _townGreen: function (cells, core) {
+    var kinds = ["garden", "grove", "well", "statue", "patio", "fountain", "garden", "grove", "garden", "well"], n = 0;
+    var put = function (x, y, t) { cells[x + "," + y] = Tiles.make(t, x, y); };
+    for (var t = 0; t < 600 && n < kinds.length; t++) {
+      var w = ROT.RNG.getUniformInt(3, 7), h = ROT.RNG.getUniformInt(3, 4);
+      var x0 = ROT.RNG.getUniformInt(core.left, core.right - w), y0 = ROT.RNG.getUniformInt(core.top, core.bottom - h);
+      var ok = true, road = false;
+      for (var x = x0 - 1; x <= x0 + w && ok; x++) {
+        for (var y = y0 - 1; y <= y0 + h && ok; y++) {
+          var c = cells[x + "," + y], rim = x < x0 || y < y0 || x >= x0 + w || y >= y0 + h;
+          if (!c) { ok = false; } else if (!rim && !c.open) { ok = false; } else if (rim && c.type === "road") { road = true; } else if (rim && !c.open && !c.passable) { ok = false; }
+        }
+      }
+      if (!ok || !road) { continue; }
+      City.feature(cells, x0, y0, x0 + w - 1, y0 + h - 1, kinds[n], put);
+      n++;
+    }
+    return n;
+  },
+
+  _street: function (c) { return c.type === "road" || c.type === "avenue" || c.type === "alley"; },
+
+  // A free outdoor square just outside one of a building's doors.
+  _outside: function (cells, b) {
+    for (var i = 0; i < b.doors.length; i++) {
+      for (var d = 0; d < 8; d++) {
+        var x = b.doors[i][0] + ROT.DIRS[8][d][0], y = b.doors[i][1] + ROT.DIRS[8][d][1], c = cells[x + "," + y];
+        if (c && c.passable && !c.indoor && c.type !== "bdoor") { return [x, y]; }
+      }
+    }
+    return b.doors[0];
+  },
+
+  // A port (poi.port: "sea", "lake" or "river"). Along the waterline nearest the middle of town: a
+  // stone quay; on the sea or a lake, wooden piers out into the deep water with berths beside them
+  // (on a river, the berths are right along the quay). Behind it, a shipyard with a slipway. The quay
+  // joins the town's roads. False if there's no room or it cuts something off.
+  _harbour: function (level, cells, W, H, poi) {
+    var river = poi.port.kind === "river", self = this;
+    var wet = function (c) { return !!c && (river ? c.type === "triver" : c.type === "deepwater"); };
+    var D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    if (river ? level.water !== "river" : !level.shoreCells) { return false; }
+    var cx = W / 2, cy = H / 2, line = [], onLine = {};
+    for (var k in cells) {
+      var c = cells[k];
+      if (!c.open && c.type !== "road") { continue; }
+      var p = k.split(",").map(Number);
+      if (p[0] < 4 || p[1] < 4 || p[0] > W - 5 || p[1] > H - 5) { continue; }
+      if (D4.some(function (d) { return wet(cells[(p[0] + d[0]) + "," + (p[1] + d[1])]); })) { line.push(p); onLine[k] = true; }
+    }
+    if (line.length < 10) { return false; }
+    line.sort(function (a, b) { return (Math.abs(a[0] - cx) + 2 * Math.abs(a[1] - cy)) - (Math.abs(b[0] - cx) + 2 * Math.abs(b[1] - cy)); });
+    // The quay: up to 18 squares of waterline, grown from the spot nearest the middle.
+    var quay = [line[0]], seen = {};
+    seen[line[0].join(",")] = true;
+    for (var i = 0; i < quay.length && quay.length < 18; i++) {
+      for (var d8 = 0; d8 < 8 && quay.length < 18; d8++) {
+        var n = [quay[i][0] + ROT.DIRS[8][d8][0], quay[i][1] + ROT.DIRS[8][d8][1]], nk = n.join(",");
+        if (onLine[nk] && !seen[nk]) { seen[nk] = true; quay.push(n); }
+      }
+    }
+    if (quay.length < 8) { return false; }
+    quay.forEach(function (q) { cells[q.join(",")] = Tiles.make("quay", q[0], q[1]); });
+    // Berths: piers out into the sea or a lake; on a river, the water beside the quay.
+    var berths = [], used = {}, piers = [];
+    var addBerth = function (b) { var bk = b.join(","); if (!used[bk] && wet(cells[bk])) { used[bk] = true; berths.push(b); } };
+    if (river) {
+      quay.forEach(function (q, qi) { if (qi % 3 === 0) { D4.forEach(function (d) { addBerth([q[0] + d[0], q[1] + d[1]]); }); } });
+    } else {
+      var last = null;
+      quay.forEach(function (q) {
+        if (piers.length >= 3 || (last && Math.abs(last[0] - q[0]) + Math.abs(last[1] - q[1]) < 5)) { return; }
+        var dir = D4.filter(function (d) { return wet(cells[(q[0] + d[0]) + "," + (q[1] + d[1])]); })[0];
+        if (!dir) { return; }
+        var len = 0, tip = null;
+        for (var j = 1; j <= 5; j++) {
+          var a = [q[0] + dir[0] * j, q[1] + dir[1] * j], b2 = [q[0] + dir[0] * (j + 1), q[1] + dir[1] * (j + 1)];
+          if (!wet(cells[a.join(",")]) || !wet(cells[b2.join(",")])) { break; }
+          cells[a.join(",")] = Tiles.make("pier", a[0], a[1]);
+          tip = a; len = j;
+        }
+        if (len < 2) { return; }
+        last = q;
+        piers.push({ from: q, tip: tip, dir: dir });
+        addBerth([tip[0] + dir[1], tip[1] + dir[0]]);
+        addBerth([tip[0] - dir[1], tip[1] - dir[0]]);
+        addBerth([tip[0] + dir[0], tip[1] + dir[1]]);
+      });
+      if (!piers.length) { return false; }
+    }
+    berths = berths.filter(function (b) { return wet(cells[b.join(",")]); }); // (a later pier may run over an earlier berth)
+    if (!berths.length) { return false; }
+    // The quay joins the town's roads.
+    var mid = quay[Math.floor(quay.length / 2)];
+    if (!this._link(cells, W, H, mid, seen)) { return false; }
+    // The shipyard: a building behind the quay, as near the middle of it as there's room.
+    var best = null, bd = Infinity;
+    for (var dx = -18; dx <= 18; dx++) {
+      for (var dy = -12; dy <= 12; dy++) {
+        var x0 = mid[0] + dx, y0 = mid[1] + dy, w = 9, h = 6;
+        if (x0 < 3 || y0 < 3 || x0 + w > W - 4 || y0 + h > H - 4) { continue; }
+        var dist = Math.abs(dx) + Math.abs(dy);
+        if (dist >= bd || !this._clear(cells, x0 - 1, y0 - 1, w + 2, h + 3)) { continue; }
+        best = [x0, y0]; bd = dist;
+      }
+    }
+    if (!best) { return false; }
+    var yard = this._house(cells, best[0], best[1], 9, 6, "town");
+    yard.kind = "shipyard"; yard.name = "Shipyard";
+    var dk = this._centerSpot({ cells: cells }, yard);
+    cells[dk.join(",")] = Tiles.make("yarddesk", dk[0], dk[1]);
+    // Timber stacked along the back wall inside.
+    for (var tx = yard.left; tx <= yard.right; tx += 2) { if (!(tx === dk[0] && yard.top === dk[1])) { cells[tx + "," + yard.top] = Tiles.make("timber", tx, yard.top); } }
+    this._link(cells, W, H, yard.front, {});
+    // A slipway (a hull on the stocks) on the quay nearest the yard.
+    quay.slice().sort(function (a, b) { return (Math.abs(a[0] - yard.front[0]) + Math.abs(a[1] - yard.front[1])) - (Math.abs(b[0] - yard.front[0]) + Math.abs(b[1] - yard.front[1])); })
+      .slice(0, 3).forEach(function (q) { if (cells[q.join(",")].type === "quay") { cells[q.join(",")] = Tiles.make("slipway", q[0], q[1]); } });
+    level.buildings.push(yard);
+    level.harbour = { quay: quay, berths: berths, piers: piers, yard: yard, desk: dk, kind: poi.port.kind };
+    return this._allReachable(level, cells);
+  },
+
+  // A road from `from` to the nearest road square not in `skip` (around buildings, fields and water).
+  _link: function (cells, W, H, from, skip) {
+    var best = null, bd = Infinity;
+    for (var k in cells) {
+      var t = cells[k].type;
+      if ((t !== "road" && t !== "bridge") || skip[k]) { continue; }
+      var p = k.split(",");
+      var d = Math.abs(p[0] - from[0]) + Math.abs(p[1] - from[1]);
+      if (d < bd) { bd = d; best = [+p[0], +p[1]]; }
+    }
+    if (!best) { return false; }
+    var path = [];
+    new ROT.Path.AStar(best[0], best[1], function (x, y) {
+      var c = cells[x + "," + y];
+      return !!c && (c.passable || c.type === "road") && c.type !== "bdoor" && c.type !== "field" && !c.indoor && c.type !== "tstream" && c.type !== "pier";
+    }, { topology: 4 }).compute(from[0], from[1], function (x, y) { path.push([x, y]); });
+    if (!path.length) { return false; }
+    path.forEach(function (p) { var c = cells[p[0] + "," + p[1]]; if (c.open) { cells[p[0] + "," + p[1]] = Tiles.make("road", p[0], p[1]); } });
+    return true;
+  },
+
   // Can every building, field (and the castle) be reached from the way in?
   _allReachable: function (level, cells) {
     var seen = {}, queue = [level.start.join(",")];
@@ -385,7 +625,7 @@ var Town = {
   // edge to the bottom, winding round buildings, fields and the castle. False if a river cut
   // something off from the way in.
   _river: function (level, cells, W, H, kind) {
-    var okType = function (c) { return c ? (c.open ? 1 : c.type === "road" ? 5 : 0) : 0; };
+    var okType = function (c) { return c ? (c.open ? 1 : Town._street(c) ? 5 : 0) : 0; };
     var lump = {};
     var sx = ROT.RNG.getUniformInt(Math.round(W * 0.15), Math.round(W * 0.85));
     var ex = ROT.RNG.getUniformInt(Math.round(W * 0.15), Math.round(W * 0.85));
@@ -421,40 +661,14 @@ var Town = {
     });
     for (var wk2 in wet) {
       var q2 = wk2.split(",").map(Number), was = cells[wk2].type;
-      if (kind === "stream") { if (was !== "road") { cells[wk2] = Tiles.make("tstream", q2[0], q2[1]); } } // fords where roads cross
-      else { cells[wk2] = Tiles.make(was === "road" ? "bridge" : "triver", q2[0], q2[1]); }
+      if (kind === "stream") { if (!Town._street({ type: was })) { cells[wk2] = Tiles.make("tstream", q2[0], q2[1]); } } // fords where roads cross
+      else { cells[wk2] = Tiles.make(Town._street({ type: was }) ? "bridge" : "triver", q2[0], q2[1]); }
     }
     level.water = kind;
     level.waterCells = Object.keys(wet);
     if (kind === "stream") { return true; }
     // Everything must still be reachable from the way in.
     return this._allReachable(level, cells);
-  },
-
-  // Build the castle in the rectangle (x0, y0)-(x1, y1): an outer wall with a gate in each side,
-  // a cobbled courtyard, and a keep in the middle with the throne.
-  _castle: function (cells, x0, y0, x1, y1) {
-    var courtyard = { kind: "castle", name: "Castle courtyard", inside: [] };
-    var keep = { kind: "keep", name: "Keep", inside: [] };
-    var cx = Math.floor((x0 + x1) / 2), cy = Math.floor((y0 + y1) / 2);
-    var kx0 = cx - 6, kx1 = cx + 6, ky0 = cy - 3, ky1 = cy + 3;
-    for (var x = x0; x <= x1; x++) {
-      for (var y = y0; y <= y1; y++) {
-        var edge = x === x0 || x === x1 || y === y0 || y === y1;
-        var inKeep = x >= kx0 && x <= kx1 && y >= ky0 && y <= ky1;
-        var keepEdge = inKeep && (x === kx0 || x === kx1 || y === ky0 || y === ky1);
-        var type = edge || keepEdge ? "cwall" : inKeep ? "floor" : "cobble";
-        cells[x + "," + y] = Tiles.make(type, x, y);
-        if (type === "cobble") { courtyard.inside.push([x, y]); }
-        if (type === "floor") { keep.inside.push([x, y]); }
-      }
-    }
-    // Gates in the outer wall, and the keep's door facing south.
-    [[cx, y0], [cx, y1], [x0, cy], [x1, cy]].forEach(function (g) { cells[g[0] + "," + g[1]] = Tiles.make("cobble", g[0], g[1]); });
-    cells[cx + "," + ky1] = Tiles.make("bdoor", cx, ky1);
-    cells[cx + "," + (ky0 + 1)] = Tiles.make("throne", cx, ky0 + 1);
-    keep.inside = keep.inside.filter(function (c) { return !(c[0] === cx && c[1] === ky0 + 1); });
-    return { left: x0, right: x1, top: y0, bottom: y1, courtyard: courtyard, keep: keep, throneSpot: [cx, ky0 + 2], gate: [cx, y1] };
   },
 
   // One guard in the courtyard for every 4 soldiers the faction pays (fired soldiers go home).
@@ -468,10 +682,16 @@ var Town = {
       level.beings.splice(level.beings.indexOf(g), 1);
       if (level.scheduler) { level.scheduler.remove(g); }
     }
-    var spots = castle.courtyard.inside.filter(function (c) { return !Game.beingAt(c[0], c[1], level); });
-    while (castle.guards.length < want && spots.length) {
+    // In the castle courtyard, and (in a capital) on the garrison's drill yards.
+    var areas = [castle.courtyard].concat(level.city && level.city.drillYards || []);
+    var spotsOf = areas.map(function (a) { return a.inside.filter(function (c) { return !Game.beingAt(c[0], c[1], level); }); });
+    while (castle.guards.length < want && spotsOf.some(function (l) { return l.length; })) {
+      var ai = castle.guards.length % areas.length;
+      if (!spotsOf[ai].length) { ai = 0; }
+      if (!spotsOf[ai].length) { break; }
+      var spots = spotsOf[ai], area = areas[ai];
       var c = spots.splice(Math.floor(ROT.RNG.getUniform() * spots.length), 1)[0];
-      var guard = new Villager(c[0], c[1], { name: "Guard", role: "soldier", work: castle.courtyard, home: castle.courtyard, level: level, faction: f });
+      var guard = new Villager(c[0], c[1], { name: "Guard", role: "soldier", work: area, home: area, level: level, faction: f });
       castle.guards.push(guard);
       level.beings.push(guard);
       if (level.scheduler) { level.scheduler.add(guard, true); }
@@ -532,19 +752,19 @@ var Town = {
       return null;
     };
     for (var i = 0; i < nHamlets; i++) {
-      var c = spot(8, 30);
+      var c = spot(14, 50);
       if (!c) { continue; }
       var name = names.splice(R(0, names.length - 1), 1)[0];
-      var houses = place(R(2, 4), 7, name, c[0], c[1]);
+      var houses = place(R(2, 5), 9, name, c[0], c[1]);
       if (!houses.length) { continue; }
       centers.push(c);
-      makeField(c[0], c[1], 9, name);
-      makeField(c[0], c[1], 11, name);
+      makeField(c[0], c[1], 12, name);
+      makeField(c[0], c[1], 15, name);
       houses.forEach(function (hh) { homes.push(hh); });
       clusters.push({ name: name, center: c });
     }
     for (var j = 0; j < nFarms; j++) {
-      var fc = spot(14, 22);
+      var fc = spot(24, 36);
       if (!fc) { continue; }
       var farm = place(1, 2, "farm " + (j + 1), fc[0], fc[1]);
       if (!farm.length) { continue; }

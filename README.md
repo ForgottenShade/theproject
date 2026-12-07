@@ -4,25 +4,26 @@ The small roguelike from the three-part
 [RogueBasin rot.js tutorial](https://roguebasin.com/index.php/Rot.js_tutorial),
 built with [rot.js](https://ondras.github.io/rot.js/hp/) and running as an Electron desktop app.
 
-A main menu lets you enter a new world. The world map is 320 x 100 cells, dungeon levels 160 x 50, towns
-200 x 70 (capitals are bigger); the camera follows you, and `+` / `-` or the mouse wheel zoom from the whole map
+A main menu lets you enter a new world. The world map is 640 x 200 cells, dungeon levels 160 x 50, towns and
+landmark maps 400 x 140; the camera follows you, and `+` / `-` or the mouse wheel zoom from the whole map
 down to a close-up. The map view fills the window and refits whenever you resize it: a zoom level sets
 the smallest part of the map that must be visible, and the view grows to fill the rest of the screen.
 
-**The world map** is two continents in the sea (Overworld._continents: two noisy blobs, west and east,
-with bays bitten out by `ROT.Map.Cellular`), hills and mountains (`^`, impassable), and many kinds of land
-(see Biomes below). The sea and lakes can't be walked on and there's no way across yet: your continent holds
-your kingdom and one other, the far continent the third kingdom. Each kingdom has a capital (`Ω`) and three towns (`⌂`) joined by
-roads (`·`). You start next to the town of Caracas. There are two dungeons (`>`): stand on a town or
-dungeon and press E to go in. Each step on the world map takes as long as the land it enters (15 minutes on grass, 20-30 in hills,
-deserts, forests or marsh), or 8 along a road.
+**The world map** is 2-6 continents built from tectonic plates (src/game/Tectonics.js, see Tectonics
+below), with hills, mountains (`^`, impassable), mountain passes (`∩`) and many kinds of land (see Biomes below).
+The sea and lakes can't be walked on and there's no way across yet: your continent holds
+your kingdom and one other, a far continent the third kingdom. Each kingdom has a capital (`Ω`) and three towns (`⌂`) joined by
+roads (`·`). You start next to the town of Caracas. There are two dungeons (`>`) and about 25 landmarks (see
+Landmarks below): stand on one and press E to go in. Each step on the world map takes as long as the land it
+enters (8 minutes on grass, 10-15 in hills, deserts, forests or marsh), or 4 along a road.
 
 **Towns** have a cellular background of grass and trees. Buildings and dirt roads come from
 `ROT.Map.Digger`, the dungeon generator: its rooms become buildings, its corridors become roads.
 The tavern (beds, a hearth), the blacksmith (an anvil) and the general store each have a shopkeeper
 (pink `@`): walk into them to trade with the gold coins you find in dungeons. Villagers (blue and green
 `@`) live in the other houses and walk to work at the shops or in the fields (`≈`) from 7:00 to 18:00,
-then go home. Walk off any edge of the map, or press X, to go back to the world map. A step takes 1 minute.
+then go home. Press X to go back to the world map, or walk off an edge onto the next square at ground level
+(see Ground level below). A step takes 1 minute.
 
 **Dungeons** have 5 levels joined by stairs: `>` goes down, `<` goes up (from level 1, back to the world map).
 Deeper levels have more monsters (3, 5, 7, 8, then 10: giant rats, goblins, skeletons, orcs) and better loot.
@@ -185,8 +186,8 @@ melee when there's nowhere safer to stand.
 
 ## Biomes (src/game/Biomes.js)
 
-The world map is 320 x 100 squares (twice as detailed as before; the world is the same size, so a step is
-half as long). The land is grown at half size and smoothed up, then each square gets a temperature from its
+The world map is 640 x 200 squares (Overworld scale S = 4: the world is the same size as the old 160 x 50
+map, so a step is a quarter as long). Each square gets a temperature from its
 latitude (hottest on the equator, the middle row; coldest at the top and bottom edges; hills and mountains
 are a little colder) and a moisture from noise, the coast, rivers, a wet equator and dry belts either side
 of it. Those pick the kind of land:
@@ -196,9 +197,12 @@ of it. Those pick the kind of land:
 - Temperate: grassland, terraced hills (hills where it's wet), steppe (dry), wetlands and swamps (wet; swamps
   in the warmer half), floodplains along the rivers in warm places, and farmland round the towns on good soil.
 - Cold: taiga (forest), tundra, glaciers and snowy peaks near the poles.
-- Water: seas, small inland lakes (at most 320 squares: Overworld.LAKE_MAX x S x S; a bigger one shrinks to
+- Water: seas, small inland lakes (at most Overworld.LAKE_MAX x S x S squares; a bigger one shrinks to
   its deepest part), and tropical islands (small bits of land
   in warm seas; a few are raised if there are none).
+
+Hills and mountains take on their climate too: jungle hills, savannah hills, wooded hills, taiga hills,
+fells (cold bare hills), desert hills and mountains, cloud forest peaks and snowy peaks.
 
 Towns are never placed on glaciers, sand seas or mountains. The status bar names the land you're on.
 
@@ -207,6 +211,168 @@ acacias on the savannah, jungle trees and paddy fields, snow and pines in the ta
 pools in a swamp, reeds and pools in wetlands, terraced fields in terraced hills, irrigated fields in deserts
 and on floodplains, extra fields in farmland. A town beside a lake or the sea on the world map has its shore
 (deep water) along the matching edge of its map; roads that run into it become piers.
+
+## Tectonics (src/game/Tectonics.js)
+
+The world is cut into about 25-35 noise-warped plates, each drifting in its own direction. Plates are grouped
+into 2-6 continents (plates of different continents never touch, so they are always separated by sea). The
+first continent is a ring of plates round a sunken plate that becomes a mostly enclosed inland sea, joined
+to the ocean by one narrow strait. Each boundary between two plates is classed by how they move:
+
+- Convergent (pushing together): mountain ranges, with hills on their flanks; volcanoes sit here.
+- Divergent (pulling apart): rifts and lower ground.
+- Transform (sliding past): broken lines of hills.
+
+Fjords are cut inland from cold coasts along convergent or transform boundaries (deep water, darker blue).
+Overworld._passes then cuts mountain passes where a range splits two walkable regions, so no land is walled off.
+
+## Landmarks (src/game/Landmarks.js)
+
+Natural features are placed where they make sense and each has its own 400 x 140 map (press E on it):
+volcanoes (on convergent boundaries: lava, vents, ash, obsidian), canyons (red rock walls and a trail),
+caves (dark, winding organic tunnels with chests and monsters), outcrops (limestone stacks and round
+boulders on the shore), gorges, waterfalls (rapids, falls and mist), blue holes (a dungeon in blues, as deep
+as the third dungeon level, with stairs back up), salt marshes, rock towers (a lone column ringed by scree), mountain passes, a great
+ring structure (several squares wide on the world map: concentric rings in the desert) and a burning gas
+crater. Caves and blue holes are dark and you leave by the stairs; the others are open and you leave by
+walking off the edge (or X).
+
+## Caravans, horses and ships (src/systems/Vehicles.js, src/ui/FleetUI.js)
+
+Press **V** for the caravan and ship window: one tab for each caravan and ship you own, wherever it is.
+
+**Animals.** Every horse and donkey is an individual with SPD (pace), STR (pulling, carrying) and END (stamina in
+rough country), 3-20, graded one to five stars. Breeds: donkey (slow, hardy), cob, draught horse (strong),
+palfrey (riding), courser (fast; bigger towns) and destrier (strong and fast; capitals). Price grows steeply with
+quality. Breed a mare with your stallion (10 gold) or the stable's stud (fee by its value): the foal comes 11 days
+later, can work at 20 days old, and each stat is the parents' average give or take. Two parents of 4+ stars pass on
+a line of breeding (pedigree), which adds to the value; a long line or 5 stars makes a noble horse.
+
+**Carts, wagons, carriages.** Cart (1 animal, 2 seats, 12 hold slots), wagon (2-4 animals, 4 seats, 32 slots),
+carriage (2-4 horses, 6 seats, 6 slots; quickest on roads). Each needs a driver and a team strong enough to pull it.
+
+**Pace.** On the world map each step takes the land's minutes times the caravan's factor: riding about 0.5
+(faster horses less), wheels quick on roads, slower off them, slow in rough land, slowest fording a river. The
+slowest member sets the pace, and anyone without a seat or a horse walks (so everyone does). Pack animals add hold
+slots, ridden horses saddlebags.
+
+**Ships.** Shipyards are in ports: towns on the sea, a lake or a river, with a harbour square (∪) on the world
+map. Each kingdom's first regional town is put on the coast. In town a port has a quay, piers with berths and a
+shipyard. Ships by draft: keelboat (river: rivers, lakes, close inshore), longship (shallow: rivers and the open
+sea, sail and oars), galley (coastal, oars, fast, fights well, needs 40+ rowers) and corbita (coastal trader), sloop,
+cog, junk, small carrack and small frigate (deep: any sea, not rivers). They differ in speed, hold, crew, combat,
+upkeep, berth size and how many carts they carry. Sailing ships go best downwind (the wind shifts every few hours;
+the HUD shows it), galleys row at the same speed any way. Under-crewed ships are slow; under half the sailors, or
+a galley without rowers, can't move.
+
+**At sea.** Walk into your ship (or V, Go aboard) to board; you're drawn as Δ. E at a harbour docks (berth fee);
+E by any shore drops anchor and the boat takes you ashore. A caravan only loads and unloads in a port, if the ship
+has room. Pirates sometimes attack far from land: the ship's combat, marines, sailors and companions against theirs.
+
+**Positions.** Caravan: leader, merchant (better trade-goods prices), drivers, guides/scouts (quicker off-road, see
+further), guards, scribe (trims daily costs), porters (hold slots, more for strong ones). Ship: captain, navigator
+(a little faster, fewer pirates), bosun (less wear and upkeep), cook (without one a crew of 8+ wants 10% more),
+sailors, rowers, marines. A leader or captain of skill 7+ makes every hand a little better. Pick anyone from a
+position's list: you, your companions (they keep following you when you leave; their role counts only while
+they're with it) or hired hands (they stay with the caravan or ship).
+
+**Hiring.** The tavern has a hiring board (≡): post a notice for a role at modest, fair or generous pay (1 gold).
+In the evening (and when you go to bed in the tavern) the innkeeper gives you the list of who's interested: name,
+skill 1-10, a trait and the wage they want. Better pay draws better people, and better people ask more. The first
+day's pay is up front.
+
+**Costs (paid at midnight).** Feed: a bale of fodder a horse a day (a donkey half) from the hold, unless they can
+graze; hungry animals weaken and can die. Stabling in town: 2 gold a horse, 1 a donkey, feed and care included
+(they recover). Upkeep for carts and ships, 2 gold a day per berth size in port, and wages. Unpaid hands may quit;
+unpaid stables and harbours hold your things until you pay.
+
+**Leaving things.** Going into a dungeon or landmark leaves the caravan at the entrance; going into a town puts it
+in the stables (tick "leave it in the stables" to keep it there); it rejoins you when you come back out. V, Leave it
+here parks it anywhere. Each night, anything left outside a town may be robbed: road 10%, by a dungeon or landmark
+15%, wilds 5%, at anchor 6%. Guards (or marines) left with it cut that, and 10 guard skill (14 marine) makes it safe.
+Thieves take part of the cargo, maybe an animal; an unwatched ship can be stolen outright.
+
+Dev mode adds buttons in the V window for a free wagon with five animals and a crewed cog in a port.
+Selftest: `vehicleChecks` in main.js (`--vehicles-only` runs just those).
+
+## Homes and businesses in the capitals (src/systems/Estate.js, src/ui/EstateUI.js)
+
+- **The steward.** Every capital has a steward at a desk in the Steward's Office, by the square.
+  Talk to them (or walk into the desk) to trade the four goods at the city's market price, to see
+  the market report (every town's prices), and about property.
+- **Buying a home.** Each capital has 3 walled plots for sale (City._plots: in the residential
+  streets where they fit, otherwise along the west and east roads out of the city). A plot has a
+  house in the middle (a bed: E sleeps 8 hours for nothing; a chest that keeps your things) and an
+  empty lot either side. It costs 500 gold and character references: at least 2 friends (or
+  partners) anywhere in the world. One home per city.
+- **Building.** The steward's builders put up a trade office (250 gold) on one lot, and then one of
+  stables (350), a small armory (400) or a craft shop (300) on the other.
+- **Forming a business.** With a trade office, petition the steward for a charter (100 gold). The
+  business has positions like a caravan's: manager, clerk, and (by add-on) stablehands, smiths,
+  crafters and shop hands. Hire them on any tavern's hiring board ("Post a notice for business
+  staff"), or put a companion in a position: they stay and work there instead of following you
+  (take them back from the business window, or just ask them to come along).
+- **Stables.** Your caravans stay there for nothing. Send one off on its own (it needs a hired
+  leader or merchant): it buys the good that sells dearest at the town you pick (watching how far
+  the price falls as it sells), sells it there, brings back whatever pays best at home, and pays
+  the takings into the business. Fodder, wages and thieves as usual; tick "Keep making this trip"
+  to repeat it.
+- **Armory / craft shop.** Smiths (gear) and crafters (consumables) make passive income every
+  midnight, buying a little metal / grain from the city's market. Shop hands sell what you put in
+  the sale chest in the workshop (gear in the armory; potions, scrolls, food, drink, supplies and
+  ammunition in the craft shop) at 55-95% of its price.
+- **Money.** Income goes into the business's coffers; wages and materials come out of them (then
+  out of your purse). Take money out or put it in from the business window, in that city.
+- **The window (H)**: a tab per home (coffers, overview, positions, staff, caravans, ledger) and
+  a Markets tab. Dev mode adds buttons for a ready-made home, office, add-on and business.
+- **Tracking markers**: your home is marked on the city map and over its capital on the world map;
+  when it's off screen, the marker sits at the edge with an arrow and the distance.
+- Selftest: `estateChecks` in main.js, `npm run selftest -- --estate-only` (about a minute).
+
+## Ground level (src/game/Wilds.js)
+
+Every square of the world map has a map at town scale (400 x 140, Town.SIZE). Towns, capitals, sites
+(fortresses, ruins, crypts, monuments) and open-air landmarks keep their own maps; every other land square gets
+wild country made to match its land, with the same ground and cover a town there would have (Town.LANDS),
+plus scree and rock for mountain passes and the foot of the ranges, beaches on the coast, patchwork fields on
+farmland and terraces on terraced hills.
+
+- **E** on a square of the world map with nothing on it goes down to the ground there. **X** goes back up.
+- **Walking off an edge** takes you onto the next square, same row (or column), and your world square moves
+  with you (shown in the status bar). Off a corner, diagonally. The sea, lakes and mountain peaks stop you, the
+  same as on the world map. From a town, site or landmark the same: walk off its edge onto the square beside it,
+  and walk off a wild square into a town's square to come into the town on that side (scaled to its size).
+- **It tiles.** Nothing is decided per map: every tile is a function of its place in one grid over the whole
+  world (x + 400 x square). The border between two kinds of land wanders (the position is pushed about by
+  low-frequency noise before the world square under it is looked up), clumps of trees and pools come from noise,
+  scattered things from a hash. Roads, rivers and streams run from the middle of the square to a point on each
+  edge they cross, and that point is a hash of the edge, so both squares pick the same one. Trails are cut
+  from the middle to every edge you can walk across (through rock, fords over rivers), so you can't get stuck.
+- **Time** (spool's choice): crossing a square on foot takes as long as one step onto it on the world map. A step
+  east or west is the square's world-map minutes / 400, north or south / 140 (about 1.2 s and 3.4 s on grass;
+  roads use the road time). Anything that isn't a step (waiting, fighting) takes the north-south time. The clock
+  moves in whole minutes; the rest carries over. Horses and carts don't speed you up at ground level yet.
+- A dungeon's or a cave's square has its way in (`>`) near the middle; climbing back out brings you there.
+- Your caravan follows you from square to square, and is with you again when you go back to the world map.
+- Town maps are their own designs, so where a wild square meets a town's map the land matches but individual
+  trees and roads don't line up tile for tile.
+
+**Bulk vs on demand** (`npm run selftest -- --wilds-bench`, measured on the cloud test machine, Electron 45):
+
+| | time | memory |
+|---|---|---|
+| one ground map | 34 ms (median 32, slowest 5% over 50) | 1.6 MB |
+| all 41,939 land squares at world creation, as maps | ~24 minutes | ~62 GB |
+| the same, one byte per tile (the smallest a whole pre-made world could be) | ~23 minutes | ~2.2 GB |
+| on demand: stepping onto a square not made yet | 34-41 ms | |
+| on demand: stepping onto a square made in idle time (prefetch) | 4-11 ms | |
+| on demand: the cache of 16 maps | | 24.5 MB |
+
+World creation itself stays at ~1.4 s. So maps are made on demand: when you step onto a square, and the four
+squares beside you in idle time just after (Wilds.PREFETCH), so crossing an edge is usually instant. Wilds.CACHE
+(16) maps stay in memory; older ones are thrown away and made again identically if you come back; anything you
+left on the ground there (chests, remains) is kept aside and put back.
+- Selftest: `wildsChecks` in main.js, `npm run selftest -- --wilds-only` (about 20 s).
 
 ## World map vision
 
@@ -280,7 +446,8 @@ npm start
   attack him, click yourself to use what's here.
 - Attack: F (or walk into the enemy). Dodge: Q. Wait: `.` or numpad 5
 - Use (enter a town or dungeon, take stairs, sleep in a bed, open a chest you stand on): E, Enter or Space
-- Leave a town: X, or walk off the edge. Zoom: `+` / `-` or the mouse wheel. Faction borders: B. People in a town: P. Talk to a companion: T
+- Ground level: E on any world square without a town or dungeon. Walk off an edge onto the next square; X goes back to the world map.
+- Leave a town: X (world map), or walk off the edge (the next square, at ground level). Zoom: `+` / `-` or the mouse wheel. Faction borders: B. People in a town: P. Talk to a companion: T
 - Trade with a caravan: walk into it on the world map (or press E when it's on your square)
 - Bag and character sheet (4x4, items stack): I. Double-click to equip gear or drink a potion. Esc closes windows, or opens the menu
 - In a chest window: drag items into your bag (or back), shift-click or double-click to move a
@@ -320,6 +487,7 @@ taxes, firing soldiers), the combat rules, monster vision and diagonal moves, th
 | Beyond the tutorial | Pedro's sight, wandering, heavy swing | `src/systems/AI.js` |
 | Beyond the tutorial | Click-to-move, attack/dodge keys, equipping | `src/game/Player.js`, `src/ui/InventoryUI.js` |
 | Beyond the tutorial | Status bar and message log | `src/ui/UI.js` |
+| Beyond the tutorial | Horses, carts, ships, ports, crews, hiring, upkeep, theft | `src/systems/Vehicles.js`, `src/ui/FleetUI.js`, `Town._harbour` |
 
 `src/ui/UI.js` shows messages under the map, and `src/main.js` starts the game.
 `main.js` in the root is the Electron window.

@@ -15,11 +15,13 @@ var Shops = {
       ["scale_mail", 1], ["breastplate", 1], ["half_plate", 1], ["ring_mail", 1], ["chainmail", 1],
       ["splint_armor", 1], ["plate_armor", 1], ["wooden_shield", 1], ["iron_shield", 1]
     ],
+    // The steward (capitals): only the four trade goods, at the city's market price (src/systems/Estate.js).
+    steward: [],
     // The general store: provisions, adventuring gear, ammunition and potions.
     general: [
       ["rations", 2, 1], ["bread", 5, 1], ["apple", 10, 1], ["dried_meat", 5, 1], ["waterskin", 3, 1],
       ["camp_kit", 1], ["torch", 10, 1], ["rope", 1], ["bandage", 10, 1], ["lockpick", 1],
-      ["arrows", 20, 1], ["bolts", 20, 1], ["potion_heal", 1], ["antidote", 1]
+      ["arrows", 20, 1], ["bolts", 20, 1], ["potion_heal", 1], ["antidote", 1], ["fodder", 10, 3]
     ]
   },
 

@@ -77,6 +77,18 @@ var Tiles = {
   tstream:  { ch: "~", fg: "#c8f0ff", bg: "#2f8296", passable: true,  vary: 10 },
   bridge:   { ch: "=", fg: "#e8c890", bg: "#5a4228", passable: true,  vary: 6 },
 
+  // Stables, shipyards and the tavern's hiring board (src/systems/Vehicles.js). Tiles with `use`
+  // open a service when you walk into them.
+  stall:     { ch: "\u2016", fg: "#b08048", bg: "#3b2a18", passable: false, vary: 0, indoor: true },
+  hay:       { ch: "%", fg: "#e8d070", bg: "#3b2a18", passable: true, vary: 8, indoor: true },
+  stabledesk: { ch: "=", fg: "#ffb060", bg: "#5a3410", passable: false, vary: 0, indoor: true, use: "stables" },
+  yarddesk:  { ch: "=", fg: "#90d0ff", bg: "#2a3a5a", passable: false, vary: 0, indoor: true, use: "shipyard" },
+  noticeboard: { ch: "\u2261", fg: "#fff0b0", bg: "#6a4418", passable: false, vary: 0, indoor: true, use: "notices" },
+  quay:      { ch: "#", fg: "#a8a090", bg: "#4a4238", passable: true, vary: 6, alt: "." },
+  pier:      { ch: "=", fg: "#e0b878", bg: "#5a3e22", passable: true, vary: 6 },
+  slipway:   { ch: "\u2550", fg: "#d8b070", bg: "#4a3a26", passable: true, vary: 4 },
+  timber:    { ch: "\u2261", fg: "#c89058", bg: "#3a2a1a", passable: false, vary: 6 },
+
   // Make one cell of a given type. Colours are nudged randomly so large areas look textured.
   make: function (type, x, y) {
     var t = this[type];
@@ -84,8 +96,19 @@ var Tiles = {
     if (t.minutes) { cell.minutes = t.minutes; }
     if (t.open) { cell.open = true; }
     if (t.vary) {
-      cell.fg = ROT.Color.toHex(ROT.Color.randomize(ROT.Color.fromString(t.fg), t.vary));
-      cell.bg = ROT.Color.toHex(ROT.Color.randomize(ROT.Color.fromString(t.bg), Math.round(t.vary / 2)));
+      // 48 shades of each kind, made once and reused (much quicker on big maps).
+      var shades = t._shades;
+      if (!shades || shades.fg !== t.fg || shades.bg !== t.bg) {
+        shades = t._shades = [];
+        shades.fg = t.fg; shades.bg = t.bg;
+        for (var s = 0; s < 48; s++) {
+          shades.push([ROT.Color.toHex(ROT.Color.randomize(ROT.Color.fromString(t.fg), t.vary)),
+            ROT.Color.toHex(ROT.Color.randomize(ROT.Color.fromString(t.bg), Math.round(t.vary / 2)))]);
+        }
+      }
+      var sh = shades[Math.floor(ROT.RNG.getUniform() * 48)];
+      cell.fg = sh[0];
+      cell.bg = sh[1];
     }
     if (t.alt && ROT.RNG.getUniform() < 0.15) { cell.ch = t.alt; }
     // Wood floors: darken every other row so they read as planks.

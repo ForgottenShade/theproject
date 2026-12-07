@@ -141,3 +141,77 @@ button { font: inherit; cursor: pointer; }
 /* Dev-mode dialogue lines */
 #dialogue button.choice.dev { color: #ff9a3a; border-color: #8a4a10; background: #2a1808; }
 #dialogue button.choice.dlg-quest { color: #ffd24a; }
+
+/* Caravan and ship window (V, src/ui/FleetUI.js) */
+#fleet { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 25; width: min(980px, 96vw); max-height: 90vh; display: flex; flex-direction: column; }
+#fleet[hidden] { display: none; }
+#fleet-body { overflow-y: auto; padding: 8px 12px 12px; font-size: 12.5px; }
+.ftabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.ftab, .fbtn { background: #221a12; color: #e8dcc0; border: 1px solid #5a4630; border-radius: 4px; padding: 3px 8px; }
+.ftab.on { background: #4a3820; border-color: #ffd24a; color: #fff; }
+.fbtn:hover:not(:disabled), .ftab:hover { border-color: #ffd24a; }
+.fbtn:disabled { color: #6a6050; cursor: default; }
+.frow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0; }
+.fsec { border-top: 1px solid #3a2e20; padding: 6px 0; }
+.fhead { font-size: 15px; margin-bottom: 4px; }
+.fname { color: #ffe0a0; font-weight: bold; }
+.fwhere { color: #9a8a6a; }
+.fsub { color: #ffd24a; font-weight: bold; margin-bottom: 4px; letter-spacing: 0.04em; }
+.fgrid { display: grid; grid-template-columns: 110px 1fr; gap: 2px 10px; }
+.fk { color: #9a8a6a; }
+.fv { color: #eee; }
+.froles { display: grid; grid-template-columns: 1fr; gap: 3px; }
+.frole { display: grid; grid-template-columns: 170px 1fr; grid-template-areas: "name who" "name does"; gap: 0 10px; padding: 3px 4px; background: #1d1712; border-radius: 3px; }
+.frname { grid-area: name; color: #ffe0a0; }
+.frwho { grid-area: who; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.frdoes { grid-area: does; color: #7a6a50; font-size: 11.5px; }
+.fchip { background: #2a3a2a; color: #d0f0c0; border: 1px solid #4a6a40; border-radius: 10px; padding: 1px 4px 1px 8px; }
+.fchip.comp { background: #1e2e3a; color: #a8d8ff; border-color: #3a6a8a; }
+.fchip.you { background: #3a3418; color: #ffe880; border-color: #8a7a30; }
+.fchip.away { opacity: 0.55; font-style: italic; }
+.fx { background: none; border: 0; color: #c88; padding: 0 2px 0 4px; }
+.fsel { background: #120e0a; color: #e8dcc0; border: 1px solid #5a4630; border-radius: 3px; max-width: 360px; }
+.fline { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 1px 0; color: #ddd; }
+.fline.noble { color: #ffd24a; }
+.fline.dim { color: #9a8a6a; }
+.fnote { color: #c8b48a; }
+.fwarn { color: #ff9a3a; }
+.fopt { color: #c8b48a; }
+#dialogue { max-height: 86vh; overflow-y: auto; }
+
+/* Map extras (src/ui/MapUI.js): names over places, the right-click info box, dragging windows */
+#maplabel { position: fixed; z-index: 12; transform: translate(-50%, -100%); margin-top: -3px; pointer-events: none; white-space: nowrap;
+  background: rgba(12, 10, 8, 0.88); color: #ffe8b0; border: 1px solid #8a6a40; border-radius: 4px; padding: 1px 7px; font-size: 13px; font-weight: bold; }
+#maplabel[hidden], #mapnames[hidden] { display: none; }
+#mapnames { position: fixed; inset: 0; z-index: 11; pointer-events: none; }
+.placename { position: absolute; transform: translate(-50%, -100%); margin-top: -2px; white-space: nowrap; font-size: 11px; color: #f0e0c0;
+  text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 2px #000; }
+.placename.town { color: #ffe0a0; font-weight: bold; }
+.placename.capital { color: #fff4c0; font-size: 13px; }
+.placename.site { color: #d8d8ff; }
+.placename.landmark { color: #c8e8c0; font-style: italic; }
+.placename.dungeon { color: #ffb090; }
+#info { position: fixed; z-index: 22; width: 320px; max-width: 90vw; }
+#info-body { padding: 8px 10px 10px; font-size: 12.5px; line-height: 1.35; }
+.info-row { margin-bottom: 3px; color: #e8dcc0; }
+.info-row.dim { color: #a89878; }
+.info-row.you { color: #ffff60; }
+.info-row.foe { color: #ff8a7a; }
+.info-row.person { color: #9ad8ff; }
+.window header, .dlg-title, #people .faction-name, #factions .faction-name { cursor: move; user-select: none; }
+.window.dragged { position: fixed; }
+body.panning, body.panning canvas { cursor: grabbing; }
+
+/* Homes and businesses window (H, src/ui/EstateUI.js) */
+#estate { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 25; width: min(980px, 96vw); max-height: 90vh; display: flex; flex-direction: column; }
+#estate[hidden] { display: none; }
+#estate-body { overflow-y: auto; padding: 8px 12px 12px; font-size: 12.5px; }
+.fmarket { display: grid; grid-template-columns: 170px repeat(4, 1fr); gap: 2px 10px; }
+.fmarket .here { color: #ffe880; }
+.fmarket .cheap { color: #8fe88f; }
+.fmarket .dear { color: #ffa040; }
+/* Tracking markers for your homes (src/ui/MapUI.js) */
+#homemarks { position: fixed; inset: 0; z-index: 13; pointer-events: none; }
+.homemark { position: fixed; transform: translate(-50%, -100%); white-space: nowrap; font: bold 12px sans-serif; color: #1a1200;
+  background: #ffd24a; border: 1px solid #fff4c0; border-radius: 9px; padding: 0 6px; box-shadow: 0 0 6px rgba(255, 210, 74, 0.7); }
+.homemark.edge { background: #c8a030; opacity: 0.92; }

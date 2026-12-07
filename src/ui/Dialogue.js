@@ -164,7 +164,7 @@ var Dialogue = {
   villager: function (p, said) {
     this.who = p;
     var self = this;
-    var job = Villager.JOBS[p.role] || (p.role === "shopkeeper" ? "keeps the " + p.work.name : p.role === "farmer" ? "a farmer" : "works at the " + (p.work.name || "shops").toLowerCase());
+    var job = Villager.JOBS[p.role] || (p.role === "shopkeeper" && p.shop === "steward" ? "steward of the city" : p.role === "shopkeeper" ? "keeps the " + p.work.name : p.role === "farmer" ? "a farmer" : "works at the " + (p.work.name || "shops").toLowerCase());
     var title = p.name + " · " + Social.ageText(p) + " · " + job;
     var talked = p._chatDay === Clock.day();
     var you = Social.shown(p, "player");
@@ -173,6 +173,11 @@ var Dialogue = {
       var d = Social.discount(p);
       choices.push({ label: "Let's trade", note: d ? "friend's discount: " + Math.round(d * 100) + "% off" : null,
         act: function () { self.close(); InventoryUI.openShop(p.level.shops[p.shop]); } });
+    }
+    if (p.role === "shopkeeper" && p.shop === "steward") {
+      // The city's steward: property and businesses, and the market report (src/ui/EstateUI.js).
+      choices.push({ label: "Property in the city", note: "homes, building, business charters", act: function () { EstateUI.steward(p); } });
+      choices.push({ label: "How are the markets?", note: "prices of the trade goods in every town", act: function () { EstateUI.report(p); } });
     }
     this._questChoices(p, choices);
     var chat = function (choice) {

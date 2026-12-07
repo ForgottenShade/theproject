@@ -28,6 +28,8 @@ Player.prototype = Object.create(Entity.prototype);
 Player.prototype.constructor = Player;
 
 Player.prototype.getAC = function () { return Combat.armorClass(this); };
+// Aboard a ship on the world map you're drawn as the ship (src/systems/Vehicles.js).
+Player.prototype.getChar = function () { return Vehicles.afloat() ? "\u0394" : this._ch; };
 
 // Called by the engine when it's our turn: stop the engine and wait for a key.
 Player.prototype.act = function () {
@@ -47,7 +49,20 @@ Player.prototype._endTurn = function () {
   var cell = Game.cellAt(this._x, this._y);
   // Roads are quicker; wading a river or a stream on the world map is slower (cell.minutes).
   var outdoors = Game.level === Game.overworld;
-  Game.passTime(cell && cell.road && Game.level.roadMinutes ? Game.level.roadMinutes : outdoors && cell && cell.minutes ? cell.minutes : (Game.level.minutesPerTurn || 1));
+  var minutes = cell && cell.road && Game.level.roadMinutes ? Game.level.roadMinutes : outdoors && cell && cell.minutes ? cell.minutes : (Game.level.minutesPerTurn || 1);
+  // On the world map your horses, carts or ship set the pace (src/systems/Vehicles.js).
+  if (outdoors && this._stepped) { minutes = Vehicles.stepMinutes(minutes, cell, this._stepDir); Vehicles.moved(); }
+  this._stepped = false;
+  // At ground level a step takes the world map's time for this square, spread over the map's width (or
+  // height, going north or south), so crossing a square takes as long as one step on the world map.
+  // The clock only moves in whole minutes: the rest is carried over to the next turn.
+  if (Game.level.wilds) {
+    this._wildCarry = (this._wildCarry || 0) + Wilds.stepMinutes(cell, this._lastDir);
+    minutes = Math.floor(this._wildCarry);
+    this._wildCarry -= minutes;
+  }
+  this._lastDir = null;
+  Game.passTime(minutes);
   if (!Game.running) { return; } // starved
   Game.engine.unlock();
 };
@@ -100,8 +115,9 @@ Player.prototype.handleEvent = function (e) {
     this.dodge();
   } else if (Player.EXIT_KEYS[e.key]) {
     e.preventDefault();
-    if (Game.level.name === "town") { this.stopListening(); Game.leaveTown(); }
-    else { UI.show("X leaves a town. In a dungeon, take the stairs up (<)."); }
+    if (Game.level.exitOnEdge) { this.stopListening(); Game.leaveTown(); }
+    else if (Game.level.ground) { UI.show("You're upstairs: take the stairs down (>) first."); }
+    else { UI.show("X leaves a town. In a dungeon or a cave, take the stairs up (<)."); }
   } else if (Player.TALK_KEYS[e.key]) {
     e.preventDefault();
     var c = Companion.nearest() || (Game.level === Game.overworld ? Companion.list[0] : null);
@@ -120,16 +136,29 @@ Player.prototype.handleEvent = function (e) {
 // Step one cell (diagonals allowed). Walking into an enemy attacks it.
 // Returns true if that used up the turn.
 Player.prototype.tryStep = function (dx, dy) {
+  Game.pan = null; // any move brings the camera back to you
   var newX = this._x + dx;
   var newY = this._y + dy;
   var cell = Game.cellAt(newX, newY);
   if (!cell) {
-    // Walking off the edge of a town takes you back to the world map.
-    if (Game.level.exitOnEdge) { this.stopListening(); Game.leaveTown(); return true; }
+    // Walking off the edge of a town, a site or a wild square at ground level takes you on to the
+    // next square, at ground level (src/game/Wilds.js).
+    if (Game.level.exitOnEdge) { return Wilds.cross(newX, newY); }
     return false;
   }
-  if (!cell.passable) {
-    if (Tiles[cell.type] && Tiles[cell.type].peak) { UI.show("The mountains are too steep to climb."); }
+  // Your ship at anchor: walk into it to go aboard.
+  if (Game.level === Game.overworld && !Vehicles.ship()) {
+    var moored = Vehicles.at(newX, newY).filter(function (o) { return o.kind === "sea"; })[0];
+    if (moored) { var berr = Vehicles.board(moored); if (berr) { UI.show(berr); } return !berr; }
+  }
+  // Walking into a plaque or a shrine at a monument reads it or prays (src/game/Sites.js).
+  if (!cell.passable && Game.level.site && (cell.type === "plaque" || cell.type === "shrine")) { Sites.use(cell, this); return false; }
+  // Walking into a stables desk, a shipyard desk or the hiring board opens it.
+  if (!cell.passable && Tiles[cell.type] && Tiles[cell.type].use && Game.level.name === "town") { FleetUI.use(Tiles[cell.type].use); return false; }
+  if (!Vehicles.passable(cell, newX, newY)) {
+    if (Vehicles.afloat()) {
+      UI.show(cell.passable ? "Land. Press E to drop anchor and go ashore in the boat (at a harbour, \u222a, E docks)." : Vehicles.isWater(cell) || Vehicles.isRiver(cell) ? "The " + Vehicles.SHIPS[Vehicles.ship().type].name.toLowerCase() + " can't go there (" + Vehicles.SHIPS[Vehicles.ship().type].draft + " draft)." : "Rocks.");
+    } else if (Tiles[cell.type] && Tiles[cell.type].peak) { UI.show("The mountains are too steep to climb."); }
     return false;
   }
   var being = Game.beingAt(newX, newY);
@@ -145,6 +174,9 @@ Player.prototype.tryStep = function (dx, dy) {
 
   UI.clear();
   this._moveTo(newX, newY);
+  this._stepped = true;
+  this._lastDir = [dx, dy];
+  this._stepDir = ROT.DIRS[8].findIndex(function (d) { return d[0] === dx && d[1] === dy; });
   this._describeHere();
   this._endTurn();
   return true;
@@ -231,7 +263,7 @@ Player.prototype.sleep = function (where) {
   if (!Game.running) { return true; }
   this.fatigue = 0;
   this.stats.hp = this.stats.maxHp;
-  UI.log((where === "inn" ? "You sleep soundly in a tavern bed." : "You pitch your tent and sleep.") +
+  UI.log((where === "inn" ? "You sleep soundly in a tavern bed." : where === "home" ? "You sleep in your own bed at home." : "You pitch your tent and sleep.") +
     " 8 hours pass. It's now " + Clock.text() + ". You feel rested (HP " + this.stats.hp + ").", "hit");
   // Townsfolk have moved on while you slept.
   if (Game.level.name === "town") { Game.level.beings.forEach(function (b) { b.placeForTime(); }); }
@@ -351,7 +383,7 @@ Player.prototype.travelTo = function (x, y) {
   var known = function (cx, cy) {
     var key = cx + "," + cy;
     var cell = level.cells[key];
-    if (!cell || !cell.passable) { return false; }
+    if (!cell || !Vehicles.passable(cell, cx, cy)) { return false; }
     if (level.fog && !level.memory[key]) { return false; } // can't plan through unexplored places
     return true;
   };
@@ -416,7 +448,7 @@ Player.prototype._pathAround = function (dest) {
     if (cx === self._x && cy === self._y) { return true; }
     var key = cx + "," + cy;
     var cell = level.cells[key];
-    if (!cell || !cell.passable || (level.fog && !level.memory[key])) { return false; }
+    if (!cell || !Vehicles.passable(cell, cx, cy) || (level.fog && !level.memory[key])) { return false; }
     return !Game.beingAt(cx, cy) || (cx === dest[0] && cy === dest[1]);
   }, { topology: 8 });
   astar.compute(this._x, this._y, function (cx, cy) { path.push([cx, cy]); });
@@ -440,18 +472,38 @@ Player.prototype._describeHere = function () {
   var chest = Game.level.chests[key];
   var poi = Game.level === Game.overworld && Game.poiAt(this._x, this._y);
   var traveller = Game.level === Game.overworld && Game.beingAt(this._x, this._y);
-  if (poi) {
+  var parked = Game.level === Game.overworld && Vehicles.at(this._x, this._y).filter(function (o) { return o.kind === "land"; })[0];
+  var harbour = Game.level === Game.overworld && Vehicles.afloat() && Vehicles.harbourAt(this._x, this._y);
+  if (harbour) {
+    UI.show("The harbour of " + harbour.name + ". Press E to dock.");
+  } else if (parked) {
+    UI.show(parked.name + " is waiting here. Press E to take it with you.");
+  } else if (poi) {
     UI.show(poi.kind === "town" ? (poi.capital ? "The capital, " : "The town of ") + poi.name + " (" + Economy.faction(poi.faction).name + ", pop. " + Economy.popText(poi) +
-      ", makes " + Economy.goodsText(poi) + "). Press E to go in." : poi.name + ", a dungeon. Press E to go down.");
+      ", makes " + Economy.goodsText(poi) + "). Press E to go in." : poi.kind === "landmark" ? poi.name + " (" + Landmarks.TYPES[poi.type].name.toLowerCase() + "). Press E to explore it." :
+      poi.kind === "site" ? poi.name + " (" + Sites.TYPES[poi.type].name.toLowerCase() + "). Press E to go in." : poi.name + ", a dungeon. Press E to go down.");
   } else if (traveller) {
     UI.show("The " + traveller.name + " is here. Press E to " + (traveller instanceof Caravan ? "trade." : "talk."));
   } else if (cell.type === "bed") {
     UI.show("A tavern bed. Press E to rent it for the night (1 gold) and sleep 8 hours.");
+  } else if (cell.type === "hbed") {
+    var hb = Estate.bedHere(this._x, this._y);
+    UI.show(hb && hb.home ? "Your own bed. Press E to sleep 8 hours (free)." : "A bed in an empty house. The house is for sale: ask the city's steward.");
   } else if (cell.type === "stairsDown") {
     UI.show("Stairs lead further down. Press E to descend.");
+  } else if (cell.type === "ustairs") {
+    UI.show(Game.level.ground ? "Stairs lead up to the next floor. Press E to climb." : "Stairs lead upstairs. Press E to climb.");
+  } else if (cell.type === "dstairs") {
+    UI.show("Stairs lead down. Press E to go down.");
+  } else if (cell.type === "ubed") {
+    UI.show("Someone's bed. Best not.");
+  } else if (Sites.describe(cell)) {
+    UI.show(Sites.describe(cell));
   } else if (chest) {
     var what = chest.name === "Chest" ? "A chest" : chest.name;
     UI.show(chest.isEmpty() ? what + ", empty." : what + ". Press E to open it.");
+  } else if (Game.level.portal && Game.level.portal.pos[0] === this._x && Game.level.portal.pos[1] === this._y) {
+    UI.show("The way into " + Game.level.portal.poi.name + ". Press E to go in.");
   } else if (cell.type === "entrance") {
     UI.show("A dark stairway leads down into a dungeon. Press E to enter.");
   } else if (cell.type === "stairsUp") {
@@ -468,21 +520,62 @@ Player.prototype._interact = function () {
   var chest = Game.level.chests[key];
   var poi = Game.level === Game.overworld && Game.poiAt(this._x, this._y);
   var traveller = Game.level === Game.overworld && !poi && Game.beingAt(this._x, this._y);
+  // Aboard a ship: dock at a harbour, or drop anchor and go ashore (src/systems/Vehicles.js).
+  if (Vehicles.afloat()) {
+    var lerr = Vehicles.landing();
+    if (lerr) { UI.show(lerr); }
+    return;
+  }
+  var parked = Game.level === Game.overworld && Vehicles.at(this._x, this._y).filter(function (o) { return o.kind === "land"; })[0];
+  if (parked) {
+    var rerr = Vehicles.rejoin(parked);
+    UI.show(rerr || "You take " + parked.name.toLowerCase() + " with you again.");
+    Game.render();
+    return;
+  }
   if (chest) {
     InventoryUI.openChest(chest);
   } else if (traveller) {
     traveller.interact(this);
   } else if (poi) {
     this.stopListening();
-    if (poi.kind === "town") { Game.enterTown([this._x, this._y]); } else { Game.enterDungeon([this._x, this._y]); }
+    if (poi.kind === "town") { Game.enterTown([this._x, this._y]); } else if (poi.kind === "landmark") { Game.enterLandmark([this._x, this._y]); }
+    else if (poi.kind === "site") { Game.enterSite([this._x, this._y]); } else { Game.enterDungeon([this._x, this._y]); }
+  } else if (Game.level.portal && Game.level.portal.pos[0] === this._x && Game.level.portal.pos[1] === this._y) {
+    // A dungeon or a cave in this wild square (src/game/Wilds.js).
+    var wp = Game.level.portal.poi, wq = Game.level.worldPos;
+    this.stopListening();
+    if (wp.kind === "landmark") { Game.enterLandmark(wq); } else { Game.enterDungeon(wq); }
+  } else if (cell.type === "ustairs" || cell.type === "dstairs") {
+    this.stopListening();
+    Game.climb(cell.type === "ustairs" ? 1 : -1);
+  } else if (Sites.use(cell, this)) {
+    // (read an inscription, pray at a shrine: src/game/Sites.js)
   } else if (cell.type === "stairsUp" || cell.type === "stairsDown") {
     this.stopListening();
     Game.takeStairs(cell.type === "stairsDown" ? 1 : -1);
+  } else if (cell.type === "hbed") {
+    var mine = Estate.bedHere(this._x, this._y);
+    if (!mine || !mine.home) { UI.show("This house isn't yours. The city's steward sells it."); return; }
+    var me = this, t2 = Game.level.poi;
+    var sleepHome = function () { UI.show("You turn in at home."); me.sleep("home"); };
+    if (t2 && Vehicles.eveningNow() && Vehicles.applicants(t2).length) { FleetUI.applicants(t2, sleepHome); return; }
+    sleepHome();
   } else if (cell.type === "bed") {
     if (this.inventory.count("gold") < 1) { UI.show("The innkeeper wants 1 gold for the bed, and you're broke."); return; }
-    this.inventory.remove("gold", 1);
-    UI.show("You pay 1 gold for the bed.");
-    this.sleep("inn");
+    var self = this, town = Game.level.poi;
+    var toBed = function () {
+      if (self.inventory.count("gold") < 1) { UI.show("The innkeeper wants 1 gold for the bed, and you're broke."); return; }
+      self.inventory.remove("gold", 1);
+      UI.show("You pay 1 gold for the bed.");
+      self.sleep("inn");
+    };
+    // Before you turn in, the innkeeper gives you the list of who answered your hiring notices today.
+    if (town && Vehicles.eveningNow() && Vehicles.applicants(town).length) { FleetUI.applicants(town, toBed); return; }
+    toBed();
+  } else if (Game.level === Game.overworld && Wilds.walkable(this._x, this._y)) {
+    // Anywhere else on the world map: down to the ground on this square (src/game/Wilds.js).
+    Wilds.enter(this._x, this._y);
   } else {
     UI.show("There's nothing here to use.");
   }

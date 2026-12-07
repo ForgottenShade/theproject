@@ -57,6 +57,19 @@ var UI = {
       btn.addEventListener("click", function () { Game.toggleBorders(); });
       me.append(btn);
     }
+    // Your caravan or ship (V).
+    if (typeof Vehicles !== "undefined" && Vehicles.outfits.length) {
+      var sh = Vehicles.ship(), cv = Vehicles.caravan();
+      var vb = this._chip(sh ? "\u0394 " + sh.name + " \u00b7 wind \u2192 " + Vehicles.DIR_NAMES[Vehicles.wind] + " (V)" : cv ? "\u03c0 " + cv.name + " (V)" : "Caravans & ships (V)", "button");
+      vb.addEventListener("click", function () { FleetUI.toggle(); });
+      me.append(vb);
+    }
+    // Your homes and businesses (H).
+    if (typeof Estate !== "undefined" && Estate.homes.length) {
+      var hb = this._chip("\u2302 " + (Estate.businesses.length ? "Home & business" : "Home") + " (H)", "button");
+      hb.addEventListener("click", function () { EstateUI.toggle(); });
+      me.append(hb);
+    }
     Companion.list.forEach(function (c) {
       var chip = UI._bar(c.first + (c.downed ? " DOWN" : ""), c.stats.hp, c.stats.maxHp, c.downed ? "#b01010" : "#3f9fbf");
       chip.title = c.name + ": " + Companion.BEHAVIOURS[c.behaviour].name.toLowerCase() + " (T to talk)";
@@ -87,6 +100,11 @@ var UI = {
       var t = l.poi;
       return t && t.stock ? l.townName + " \u00b7 pop. " + Economy.popText(t) + " \u00b7 " + Economy.goodsText(t) : l.townName;
     }
+    if (l.ground) { return (l.townName || "") + " \u00b7 upstairs" + (l.floorNo > 1 ? " (floor " + (l.floorNo + 1) + ")" : ""); }
+    if (l.site && l.name !== "dungeon") { return l.site.name + " \u00b7 " + Sites.TYPES[l.site.type].name; }
+    if (l.site) { return l.site.name + ", vault " + l.depth; }
+    if (l.wilds) { return l.townName + " \u00b7 ground level \u00b7 square " + l.worldPos.join(", "); }
+    if (l.landmark) { return l.landmark.name + " \u00b7 " + Landmarks.TYPES[l.landmark.type].name; }
     if (l.name === "dungeon") { return (l.dungeon ? l.dungeon.name : "Dungeon") + ", level " + l.depth; }
     // On the world map: the kind of land you're standing on (or the town / dungeon's land).
     var c = Game.player && l.cells[Game.player.getX() + "," + Game.player.getY()];
@@ -205,7 +223,7 @@ var UI = {
 
   // True while the main menu, a chest or a shop window is open (the inventory alone doesn't block walking).
   isBlocking: function () {
-    return Menu.isOpen() || InventoryUI.chest !== null || InventoryUI.shop !== null || Dialogue.isOpen();
+    return Menu.isOpen() || InventoryUI.chest !== null || InventoryUI.shop !== null || Dialogue.isOpen() || (typeof FleetUI !== "undefined" && FleetUI.isOpen()) || (typeof EstateUI !== "undefined" && EstateUI.isOpen());
   },
 
   banner: function (title, sub) {

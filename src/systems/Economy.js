@@ -278,11 +278,7 @@ var Economy = {
   route: function (from, to) {
     var tree = this._trees[from.index];
     if (!tree) { tree = this._trees[from.index] = Overworld.costTree(this.overworld, from.pos, Overworld.travelCost); }
-    var key = to.pos[0] + "," + to.pos[1];
-    if (!(key in tree.dist)) { return null; }
-    var path = [];
-    while (key) { path.push(key.split(",").map(Number)); key = tree.prev[key]; }
-    return path.reverse();
+    return tree.path(to.pos);
   },
 
   routeLength: function (from, to) {
@@ -328,8 +324,9 @@ var Economy = {
     return { kind: "caravan", name: c.name, prices: this.nearestTown(c._x, c._y), stock: c.cargo, caravan: c };
   },
 
-  marketBuyPrice: function (m, g) { return this.buyPrice(m.prices, g) + (m.kind === "caravan" ? 1 : 0); },
-  marketSellPrice: function (m, g) { return this.sellPrice(m.prices, g); },
+  // What you pay and get. A merchant in your caravan (src/systems/Vehicles.js) gets you a better deal.
+  marketBuyPrice: function (m, g) { var e = typeof Vehicles !== "undefined" ? Vehicles.tradeEdge() : 0; return Math.max(1, Math.round((this.buyPrice(m.prices, g) + (m.kind === "caravan" ? 1 : 0)) * (1 - e))); },
+  marketSellPrice: function (m, g) { var e = typeof Vehicles !== "undefined" ? Vehicles.tradeEdge() : 0; return Math.max(1, Math.floor(this.sellPrice(m.prices, g) * (1 + e))); },
 
   // The player buys one unit of g. Returns an error message, or null when it worked.
   playerBuy: function (m, g) {

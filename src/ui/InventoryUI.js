@@ -231,7 +231,7 @@ var InventoryUI = {
     if (stack.id === "potion_heal") { p.drinkPotion(index); }
     else if (Items.FOOD[stack.id]) { p.eat(index); }
     else if (stack.id === "camp_kit") {
-      if (Game.level.name === "town") { UI.show("No camping in town: the tavern has beds."); }
+      if (Game.level.name === "town" || Game.level.ground) { UI.show("No camping in town: the tavern has beds."); }
       else { p.sleep("camp"); }
     }
     else if (Combat.slotFor(stack.id)) { p.equipFromBag(index); }

@@ -76,7 +76,7 @@ Villager.prototype.placeForTime = function () {
 Villager.prototype.act = function () {
   if (this.companion) { Companion.act(this); return; }
   if (this.captive) { return; } // tied up until you free them (src/systems/Quests.js)
-  if (!Game.running || Game.level !== this.level) { return; }
+  if (!Game.running || (Game.level !== this.level && Game.level.ground !== this.level)) { return; } // (they carry on while you're upstairs)
   if (this.role === "shopkeeper" || this.role === "leader") { return; } // they mind the counter (or the throne)
   var area = this._area();
   if (this._inArea(area)) {
@@ -140,6 +140,7 @@ Villager.prototype.interact = function () {
   if (this.companion) { Dialogue.companion(this); return; }
   if (this.captive) { Dialogue.captive(this); return; }
   if (this.adventurer) { Dialogue.adventurer(this); return; }
+  if (this.talk) { this.talk(); return; } // people at fortresses, crypts and monuments (src/game/Sites.js)
   if (Dev.on && !this.opinions) { Dialogue.dev(this); return; } // dev mode: guards and rulers can join you too
   if (this.role === "leader") { UI.show(this._report()); return; }
   if (this.role === "soldier") {

@@ -6,7 +6,7 @@
 // Pedro are on the deepest level of Pedro's Cellar.
 var GameMap = {
   DEPTH: 5,
-  MONSTERS_PER_LEVEL: [3, 5, 7, 8, 10],
+  MONSTERS_PER_LEVEL: [8, 13, 18, 21, 25], // (the levels are 320 x 100, four times the old area)
   MONSTER_WEIGHTS: [
     { giant_rat: 5, goblin: 3 },
     { giant_rat: 1, goblin: 4, skeleton: 3, orc: 2 },
@@ -70,7 +70,7 @@ var GameMap = {
     level.start = this.takeFreeCell(freeCells);
     cells[level.start.join(",")] = Tiles.make("stairsUp", level.start[0], level.start[1]);
     if (!opts.deepest) {
-      level.down = this._farFrom(freeCells, level.start, 25);
+      level.down = this._farFrom(freeCells, level.start, 60);
       cells[level.down.join(",")] = Tiles.make("stairsDown", level.down[0], level.down[1]);
     }
     level.freeCells = freeCells;
@@ -97,7 +97,7 @@ var GameMap = {
     if (!level._startView) { level._startView = Sight.compute(level, s[0], s[1], Monster.SIGHT + 1); }
     var ok = freeCells.filter(function (k) {
       var q = k.split(",").map(Number);
-      return Math.abs(q[0] - s[0]) + Math.abs(q[1] - s[1]) >= 12 && !level._startView[k];
+      return Math.abs(q[0] - s[0]) + Math.abs(q[1] - s[1]) >= 16 && !level._startView[k];
     });
     var list = ok.length ? ok : freeCells;
     var key = list[Math.floor(ROT.RNG.getUniform() * list.length)];
@@ -116,10 +116,10 @@ var GameMap = {
     return key.split(",").map(Number);
   },
 
-  // Put 10 chests on random free cells, each filled with random loot for this depth.
+  // Put 24 chests on random free cells, each filled with random loot for this depth.
   // With `ananas`, the first one also gets it (the box with the ananas, from tutorial parts 1 and 3).
   _generateChests: function (level, freeCells, depth, ananas) {
-    for (var i = 0; i < 10; i++) {
+    for (var i = 0; i < 24; i++) {
       var index = Math.floor(ROT.RNG.getUniform() * freeCells.length);
       var key = freeCells.splice(index, 1)[0];
       var chest = new Container("Chest", 4, 2);

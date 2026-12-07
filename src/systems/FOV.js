@@ -30,14 +30,14 @@ var Sight = {
   // you and a cell adds its occlusion (hill 0.5, mountain 1); the cell is seen while
   // the total stays below 1. So one hill doesn't hide what's behind it, two do, and a mountain does.
   // The hills and mountains themselves are seen. Standing on a hill you see further (WORLD_HILL).
-  WORLD_RADIUS: 12, // squares (the world map is 320 x 100)
-  WORLD_HILL: 18,
+  WORLD_RADIUS: 20, // squares (the world map is 640 x 200)
+  WORLD_HILL: 30,
   // Occlusion per square comes from the kind of land (Biomes.LAND block): hills 0.5, mountains 1,
   // jungle and taiga forest 0.25.
 
   world: function (level, x, y) {
     var here = level.cells[x + "," + y];
-    var r = here && Tiles[here.type] && Tiles[here.type].elev === "hill" ? this.WORLD_HILL : this.WORLD_RADIUS;
+    var r = (here && Tiles[here.type] && Tiles[here.type].elev === "hill" ? this.WORLD_HILL : this.WORLD_RADIUS) + (typeof Vehicles !== "undefined" ? Vehicles.sightBonus() : 0);
     var visible = {};
     for (var dy = -r; dy <= r; dy++) {
       for (var dx = -r; dx <= r; dx++) {
@@ -64,6 +64,7 @@ var Sight = {
 
   // What the player sees on `level` from (x, y): the world map has its own rule; dev mode sees everything.
   forPlayer: function (level, x, y) {
+    if (level.ground) { return Floors.sight(level, x, y); } // upstairs: out of the windows (src/game/Floors.js)
     if (typeof Dev !== "undefined" && Dev.on) {
       var all = {};
       for (var k in level.cells) { all[k] = true; }
