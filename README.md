@@ -1,4 +1,4 @@
-# Ananas aus Caracas
+# The Project
 
 The small roguelike from the three-part
 [RogueBasin rot.js tutorial](https://roguebasin.com/index.php/Rot.js_tutorial),

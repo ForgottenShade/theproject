@@ -307,7 +307,7 @@ var Menu = {
   open: function () {
     document.getElementById("menu-resume").hidden = !Game.running;
     document.getElementById("menu-tabs").hidden = !Game.running;
-    document.getElementById("menu-title").textContent = Game.running ? "Paused" : "Ananas aus Caracas";
+    document.getElementById("menu-title").textContent = Game.running ? "Paused" : "The Project";
     document.getElementById("menu-new").textContent = Game.running ? "New world" : "Enter the world";
     document.getElementById("opt-dev").checked = Dev.on;
     this.tab("game");

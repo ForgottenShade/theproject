@@ -1,7 +1,7 @@
 {
   "name": "rotjs-tutorial-app",
   "version": "0.1.0",
-  "description": "Ananas aus Caracas: the game from the RogueBasin rot.js tutorial (parts 1-3), running in Electron.",
+  "description": "The Project: the game from the RogueBasin rot.js tutorial (parts 1-3), running in Electron.",
   "main": "main.js",
   "private": true,
   "scripts": {

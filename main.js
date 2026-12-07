@@ -20,7 +20,7 @@ function createWindow() {
     minWidth: 640,
     minHeight: 420,
     backgroundColor: '#000000',
-    title: 'Ananas aus Caracas',
+    title: 'The Project',
     // The selftest keeps timers at full speed even when the window is covered (Windows throttles hidden windows).
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: !SELFTEST },
   });
