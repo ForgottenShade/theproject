@@ -10,6 +10,7 @@
 //     (it's also a 5e long rest: you get all your HP back).
 var Clock = {
   START: 8 * 60,
+  YEAR: 96, // days in a year: 24 each of spring, summer, autumn and winter (in the north); day 1 is the first day of spring
   minutes: 0, // minutes since midnight on day 1
 
   reset: function () { this.minutes = this.START; },

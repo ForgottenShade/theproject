@@ -51,7 +51,11 @@ Player.prototype._endTurn = function () {
   var outdoors = Game.level === Game.overworld;
   var minutes = cell && cell.road && Game.level.roadMinutes ? Game.level.roadMinutes : outdoors && cell && cell.minutes ? cell.minutes : (Game.level.minutesPerTurn || 1);
   // On the world map your horses, carts or ship set the pace (src/systems/Vehicles.js).
-  if (outdoors && this._stepped) { minutes = Vehicles.stepMinutes(minutes, cell, this._stepDir); Vehicles.moved(); }
+  if (outdoors && this._stepped) {
+    minutes = Vehicles.stepMinutes(minutes, cell, this._stepDir); Vehicles.moved();
+    // Rain, snow, storms and dust slow you down (src/game/Weather.js); at sea the wind already counted.
+    if (isFinite(minutes)) { minutes = Math.max(1, Math.round(minutes * Weather.travelFactor(this._x, this._y, !!Vehicles.ship()))); }
+  }
   this._stepped = false;
   // At ground level a step takes the world map's time for this square, spread over the map's width (or
   // height, going north or south), so crossing a square takes as long as one step on the world map.
@@ -91,6 +95,7 @@ Player.DODGE_KEYS = { q: true, Q: true };
 Player.WAIT_KEYS = { ".": true, "5": true, Clear: true };
 Player.EXIT_KEYS = { x: true, X: true };
 Player.TALK_KEYS = { t: true, T: true };
+Player.DOOR_KEYS = { c: true, C: true };
 
 // The player object is its own keydown listener (see addEventListener above).
 Player.prototype.handleEvent = function (e) {
@@ -122,6 +127,11 @@ Player.prototype.handleEvent = function (e) {
     e.preventDefault();
     var c = Companion.nearest() || (Game.level === Game.overworld ? Companion.list[0] : null);
     if (c) { Dialogue.companion(c); } else { UI.show("T talks to a companion. Make a friend in town and ask them to come along."); }
+  } else if (Player.DOOR_KEYS[e.key]) {
+    e.preventDefault();
+    var dm = Roofs.toggleNear(Game.level, this._x, this._y);
+    UI.show(dm || "There's no door next to you (C shuts or opens one).");
+    if (dm && dm.indexOf("Step") !== 0) { this._endTurn(); } else { Game.render(); }
   } else if (Player.WAIT_KEYS[e.key]) {
     e.preventDefault();
     UI.show("You wait.");
@@ -157,7 +167,7 @@ Player.prototype.tryStep = function (dx, dy) {
   if (!cell.passable && Tiles[cell.type] && Tiles[cell.type].use && Game.level.name === "town") { FleetUI.use(Tiles[cell.type].use); return false; }
   if (!Vehicles.passable(cell, newX, newY)) {
     if (Vehicles.afloat()) {
-      UI.show(cell.passable ? "Land. Press E to drop anchor and go ashore in the boat (at a harbour, \u222a, E docks)." : Vehicles.isWater(cell) || Vehicles.isRiver(cell) ? "The " + Vehicles.SHIPS[Vehicles.ship().type].name.toLowerCase() + " can't go there (" + Vehicles.SHIPS[Vehicles.ship().type].draft + " draft)." : "Rocks.");
+      UI.show(cell.passable ? "Land. Press E to drop anchor and go ashore in the boat (at a harbour, \u222a, E docks)." : Vehicles.isWater(cell) || Vehicles.isRiver(cell) ? "The " + Vehicles.SHIPS[Vehicles.ship().type].name.toLowerCase() + " can't go there (" + Vehicles.SHIPS[Vehicles.ship().type].draft + " draft" + (Vehicles.isDeep(cell) ? ": that's deep ocean, it keeps to the coastal waters" : "") + ")." : "Rocks.");
     } else if (Tiles[cell.type] && Tiles[cell.type].peak) { UI.show("The mountains are too steep to climb."); }
     return false;
   }
@@ -174,6 +184,8 @@ Player.prototype.tryStep = function (dx, dy) {
 
   UI.clear();
   this._moveTo(newX, newY);
+  // Walking through a door opens it; it stays open until you shut it (C). (src/game/Roofs.js)
+  if (Roofs.applies(Game.level) && Roofs.isDoor(Game.level, newX + "," + newY)) { Roofs.setDoor(Game.level, newX + "," + newY, true); }
   this._stepped = true;
   this._lastDir = [dx, dy];
   this._stepDir = ROT.DIRS[8].findIndex(function (d) { return d[0] === dx && d[1] === dy; });

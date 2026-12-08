@@ -11,7 +11,7 @@
   <div id="hud"></div>
   <div id="game"></div>
   <div id="message"></div>
-  <div id="help">Move: arrows / numpad / WASD / click &middot; Attack F &middot; Dodge Q &middot; Wait . &middot; Use (stairs, towns, beds, chests) E &middot; Leave town X &middot; Borders B &middot; People P &middot; Talk to companion T &middot; Quests J &middot; Caravan / ship V &middot; Home &amp; business H &middot; Place names N &middot; Right-click: info &middot; Middle-drag: move the map &middot; Zoom + / - / wheel &middot; Bag I &middot; Menu Esc</div>
+  <div id="help">Move: arrows / numpad / WASD / click &middot; Attack F &middot; Dodge Q &middot; Wait . &middot; Use (stairs, towns, beds, chests) E &middot; Leave town X &middot; Shut / open a door C &middot; Borders B &middot; People P &middot; Talk to companion T &middot; Quests J &middot; Caravan / ship V &middot; Home &amp; business H &middot; Place names N &middot; Right-click: info &middot; Middle-drag: move the map &middot; Zoom + / - / wheel &middot; Bag I &middot; Menu Esc</div>
 
   <!-- Bag and chest windows -->
   <div id="windows">
@@ -88,33 +88,7 @@
       <button id="menu-resume" hidden>Resume</button>
       <button id="menu-new">Enter the world</button>
       <button id="menu-controls">Controls</button>
-      <div id="menu-help" hidden>
-        <p><kbd>Arrows</kbd> <kbd>Numpad</kbd> <kbd>WASD</kbd> move. <kbd>Home</kbd> <kbd>PgUp</kbd> <kbd>End</kbd> <kbd>PgDn</kbd> (or numpad 7 9 1 3) move diagonally</p>
-        <p>Click a square to walk there. You stop if you see an enemy. Click an enemy to attack it.</p>
-        <p><kbd>F</kbd> attack (or walk into the enemy) &middot; <kbd>Q</kbd> dodge (attacks on you get disadvantage) &middot; <kbd>.</kbd> wait</p>
-        <p>When an orc raises its axe, its target square turns red: step off it or dodge.</p>
-        <p><kbd>+</kbd> <kbd>-</kbd> or the mouse wheel zoom the map. <kbd>X</kbd> (or walking off the edge) leaves a town.</p>
-        <p>Double-click food or drink in your bag to eat it, the camping kit to sleep 8 hours. Tavern beds cost 1 gold (<kbd>E</kbd> on a bed).</p>
-        <p>Walk into a shopkeeper (pink @) to trade, or a villager to chat. Chatting and trading change what people think of you.</p>
-        <p>Walking into a townsperson opens a chat: pick a compliment, small talk, an insult or a flirt (once a day each), ask about their town, family, friends and enemies, or ask them to come with you. Friends join for 50 gold, your partner for free; merchants who are your friends give 10% off.</p>
-        <p><kbd>T</kbd> talks to your nearest companion: their gear, how they fight (stay close, roam nearby, clear the level), healing, sending them home. Walk into a companion to swap places. A downed companion flashes red: give them a potion or bandage them.</p>
-        <p>Shopkeepers and some townsfolk have jobs: ask &ldquo;Any work for me?&rdquo;. Find things around town or in a dungeon, take stolen things back from monsters (they show in magenta), rescue captives (they join you), deliver letters. <kbd>J</kbd> shows your quests. Monsters carry loot: it drops where they die.</p>
-        <p>Monsters go for whoever has hurt them most and looks most dangerous (armour, weapon), the closer the likelier. Companions go first for the monsters after you. &ldquo;Stay behind me&rdquo; keeps a companion near you and out of the enemy's reach.</p>
-        <p>On the world map you see about 12 squares (18 from a hill); hills half block the view, mountains block it. Esc &gt; Options has dev mode.</p>
-        <p>The land changes with the climate: jungle, savannah and deserts near the equator (the middle of the map), grassland, steppe, wetlands and farmland further out, taiga, tundra and glaciers toward the top and bottom. The world has several continents; you need a ship to cross the sea. Each step takes as long as the land it enters; towns look like their land.</p>
-        <p><kbd>P</kbd> in a town shows its people: families, couples, friendships, rivalries, and what each person thinks of you. Townsfolk meet, make friends and rivals, court, marry, have children, grow old and die.</p>
-        <p>Rivers (&asymp;) and streams (~) can be waded (45 and 25 minutes a step); bridges (=) carry the roads over them. On the world map, <kbd>B</kbd> shows the three kingdoms' borders and their treasuries. Roads (&middot;) are twice as quick. Walk into a caravan (C) to trade grain, stone, metal and luxury goods; the general store in every town trades them too, at prices that follow supply and demand.</p>
-        <p><kbd>V</kbd> opens your caravan and ships. Every town has stables (horses, donkeys, carts, wagons; carriages in bigger towns; stabling, fodder, breeding). Every horse has its own pace (SPD), strength (STR) and stamina (END); breed good ones for noble foals. Riding is about twice as quick as walking; carts and wagons are quick on roads and slow off them; anyone without a seat or a horse walks, and so does everyone else.</p>
-        <p>Ports (&cup; on the world map) have a shipyard: keelboats and longships go up rivers, galleys and corbitas keep near the coast, sloops, cogs, junks, carracks and frigates cross the ocean to other lands. At sea, E at a harbour docks; E by the shore drops anchor and the boat takes you ashore. Walk into your ship to board it.</p>
-        <p>Hire hands on the tavern's hiring board (&equiv;): post a notice, and in the evening (or when you go to bed) the innkeeper has a list of who's interested, with their skills and the pay they want. In the V window give everyone a position: a leader, merchant, drivers, guides, guards, a scribe and porters in a caravan; a captain, navigator, bosun, cook, sailors, rowers and marines on a ship. Companions can take a position too and still follow you. Feed, stabling, upkeep and wages are paid at midnight. Things left outside a town can be robbed at night unless guards stay with them.</p>
-        <p>Out in the country: fortresses (&#294;) where a kingdom's garrison drills (the quartermaster sells arms, the commander pays a bounty for bandits), ruins (&curren;) with bandit camps, crypts (&dagger;) with vaults full of the restless dead under the graveyard, and monuments (&Phi;) with pilgrims, a plaque to read and a shrine that heals once a day.</p>
-        <p>Castles have a moat, towers, an outer bailey, an inner ward and a keep. Some houses, the tavern, towers, keeps and fortress walls have upper floors: <kbd>E</kbd> on the stairs <kbd>&lt;</kbd> to climb, <kbd>&gt;</kbd> to come down. Upstairs you see the town through the windows and over the battlements. At night, lamplight falls out of the windows.</p>
-        <p>Hover over a place on the world map to see its name (<kbd>N</kbd> shows them all). Right-click anything for more about it. Middle-click and drag to look around the map; take a step to follow your character again. Drag any window by its title bar.</p>
-        <p><kbd>E</kbd> / <kbd>Enter</kbd> use: enter the dungeon, climb the stairs, open a chest</p>
-        <p><kbd>I</kbd> open or close your bag</p>
-        <p>Drag items from a chest into your bag. Shift-click moves a whole stack.</p>
-        <p><kbd>Esc</kbd> close windows / menu</p>
-      </div>
+      <div id="menu-help" hidden></div>
       <button id="menu-quit">Quit</button>
       </div>
     </div>
@@ -152,13 +126,18 @@
   <script src="src/game/Wilds.js"></script>
   <script src="src/game/Landmarks.js"></script>
   <script src="src/game/Floors.js"></script>
+  <script src="src/game/Roofs.js"></script>
+  <script src="src/game/Terrain.js"></script>
+  <script src="src/game/Weather.js"></script>
   <script src="src/game/Castle.js"></script>
   <script src="src/game/Sites.js"></script>
   <script src="src/game/City.js"></script>
   <script src="src/systems/Estate.js"></script>
+  <script src="src/systems/Save.js"></script>
   <script src="src/ui/EstateUI.js"></script>
   <script src="src/ui/MapUI.js"></script>
   <script src="src/game/Game.js"></script>
+  <script src="src/ui/Keys.js"></script>
   <script src="src/main.js"></script>
 </body>
 </html>

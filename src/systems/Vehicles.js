@@ -15,10 +15,11 @@
 //   by how well crewed it is, by its navigator, and by the state of its hull.
 //
 // Where ships go (their draft):
-//   river    keelboats: rivers, lakes, and the sea within 2 squares of the shore (hugging the coast)
-//   shallow  longships: rivers, lakes and the open sea
-//   coastal  galleys and the corbita: the sea and lakes within 12 squares of land (no ocean crossings)
+//   river    keelboats: rivers, lakes, and coastal waters within 2 squares of the shore (hugging the coast)
+//   shallow  longships: rivers, lakes and coastal waters (not the deep ocean or trenches)
+//   coastal  galleys and the corbita: lakes and coastal waters (no ocean crossings)
 //   deep     sloops, cogs, junks, carracks, frigates: any sea or lake, but not up rivers
+// Coastal waters, deep ocean and trenches: cell.sea (Overworld._seas).
 //
 // Costs, paid every midnight from your gold: feed (fodder from the hold, or grazing on grassland),
 // stabling in a town (feed and care included: animals recover), upkeep of carts and ships, berths in a
@@ -75,7 +76,7 @@ var Vehicles = {
     keelboat: { name: "Keelboat",      draft: "river",   min: 5,   sail: false, oars: true,  crew: [2, 4],   rowers: [0, 6],   marines: 2,  cargo: 16,  combat: 1,  carries: 1, berth: 1, price: 150,  upkeep: 1,
       desc: "A flat-bottomed river boat, poled and rowed. Goes up rivers and hugs the coast." },
     longship: { name: "Longship",      draft: "shallow", min: 3.2, sail: true,  oars: true,  crew: [4, 8],   rowers: [16, 32], marines: 10, cargo: 20,  combat: 6,  carries: 1, berth: 2, price: 600,  upkeep: 3,
-      desc: "Sail and oars, shallow enough for rivers, sound enough for the open sea." },
+      desc: "Sail and oars, shallow enough for rivers; keeps to coastal waters." },
     galley:   { name: "Galley",        draft: "coastal", min: 2.6, sail: false, oars: true,  crew: [6, 10],  rowers: [40, 60], marines: 20, cargo: 12,  combat: 9,  carries: 0, berth: 3, price: 1400, upkeep: 8,
       desc: "Fast under oars whatever the wind, and built to fight. Stays near the coast." },
     corbita:  { name: "Corbita",       draft: "coastal", min: 4.4, sail: true,  oars: false, crew: [6, 12],  rowers: [0, 0],   marines: 4,  cargo: 60,  combat: 2,  carries: 3, berth: 3, price: 900,  upkeep: 4,
@@ -129,7 +130,8 @@ var Vehicles = {
   hands: {},     // hired hands by key (they belong to an outfit)
   notices: {},   // town name -> [{ role, level, day, applicants }]
   markets: {},   // town name -> { day, animals, vehicles, ships }
-  wind: 0,       // the direction the wind blows towards (index into ROT.DIRS[8])
+  wind: 0,       // the direction the wind blows towards (index into ROT.DIRS[8]): the wind where you are (Weather.syncWind)
+  windKnots: 12, // and how hard it blows
   ledger: [],    // { day, text } the last few days' costs and events
   _nextId: 1,
   _hour: null,
@@ -141,6 +143,7 @@ var Vehicles = {
     this.markets = {};
     this.ledger = [];
     this.wind = Math.floor(ROT.RNG.getUniform() * 8);
+    this.windKnots = 12;
     this._nextId = 1;
     this._hour = Math.floor(Clock.minutes / 60);
   },
@@ -501,6 +504,7 @@ var Vehicles = {
     if (d.sail) {
       var diff = dir === undefined ? 2 : Math.min(Math.abs(dir - this.wind), 8 - Math.abs(dir - this.wind));
       sailF = [this.WIND.tail, this.WIND.quarter, this.WIND.beam, this.WIND.close, d.battened ? this.BATTENED_HEAD : this.WIND.head][diff];
+      sailF = this.windEffect(sailF, this.windKnots);
     }
     if (d.oars) {
       var need = Math.max(1, d.rowers[0]);
@@ -518,6 +522,16 @@ var Vehicles = {
     if (o.cond < 30) { f *= 1.3; }
     return Math.max(1, d.min * f);
   },
+  // A strong wind makes the angle matter more (faster running before it, slower beating into it); a light
+  // one less, and slower all round; in a flat calm sails barely move; in a gale they're reefed.
+  windEffect: function (f, kn) {
+    kn = kn === undefined ? 12 : kn;
+    var e = Math.max(0.5, Math.min(1.5, kn / 14));
+    f = Math.pow(f, e);
+    if (kn < 6) { f *= 1 + (6 - kn) / 6 * 0.8; }
+    if (kn > 34) { f *= 1 + Math.min(0.4, (kn - 34) / 40); }
+    return f;
+  },
   canSail: function (o) {
     var m = this.shipMinutes(o, (this.wind + 2) % 8);
     var mBest = Math.min(m, this.shipMinutes(o, this.wind));
@@ -532,6 +546,7 @@ var Vehicles = {
   // Minutes for one step on the world map: the land's (walking) minutes times the party's factor.
   stepMinutes: function (base, cell, dir) {
     var s = this.ship();
+    if (s && typeof Weather !== "undefined") { Weather.syncWind(); }
     if (s) { return Math.max(1, Math.round(this.shipMinutes(s, dir))); }
     var c = this.caravan();
     if (!c) { return base; }
@@ -561,6 +576,7 @@ var Vehicles = {
     return d;
   },
   isWater: function (c) { return c.type === "water" || c.type === "lake"; },
+  isDeep: function (c) { return c.type === "water" && (c.sea ? c.sea !== "coast" : false); },
   isRiver: function (c) { return c.type === "wriver" || (c.type === "wbridge" && c.bridgeOver === "wriver"); },
   // Can ship type `type` be at world cell (x, y)?
   navigable: function (type, x, y, level) {
@@ -570,9 +586,9 @@ var Vehicles = {
     var draft = this.SHIPS[type].draft;
     if (this.isRiver(c)) { return draft === "river" || draft === "shallow"; }
     if (!this.isWater(c)) { return false; }
-    var d = this.landDist(level)[y * level.width + x];
-    if (draft === "river") { return d <= 2 || c.type === "lake"; }
-    if (draft === "coastal") { return d <= 3 * (Overworld.SCALE || 4); }
+    if (draft === "deep" || c.type === "lake") { return true; }
+    if (this.isDeep(c)) { return false; } // shallow drafts stay out of the deep ocean
+    if (draft === "river") { return this.landDist(level)[y * level.width + x] <= 2; }
     return true;
   },
   // Can the player go into (x, y) right now (aboard a ship: water; otherwise the usual rule)?
@@ -888,7 +904,7 @@ var Vehicles = {
     }
   },
   _hourly: function () {
-    if (this._hour % 6 === 0) { this.wind = (this.wind + this.pick([-1, 0, 0, 1]) + 8) % 8; }
+    if (typeof Weather !== "undefined") { Weather.syncWind(); } // the wind where you are (src/game/Weather.js)
     var s = this.ship();
     if (s && Game.level === Game.overworld) {
       var p = Game.player, d = this.landDist(Game.overworld)[p.getY() * Game.overworld.width + p.getX()];

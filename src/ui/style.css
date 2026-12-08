@@ -70,7 +70,17 @@ button { font: inherit; cursor: pointer; }
 .menu-box > button, #menu-main > button { width: 240px; padding: 10px; background: #1c1810; color: #f0e0c0; border: 1px solid #6a5233; border-radius: 6px; font-size: 16px; }
 .menu-box > button:hover, .menu-box > button:focus, #menu-main > button:hover, #menu-main > button:focus { background: #3a2c1c; border-color: #ffd24a; outline: none; }
 .menu-box > button[hidden], #menu-main > button[hidden], #menu-main[hidden], #menu-options[hidden], #menu-tabs[hidden] { display: none; }
-#menu-help { max-width: 420px; color: #bbb; font-size: 13px; text-align: left; background: #0e0d0a; border: 1px solid #333; border-radius: 6px; padding: 6px 14px; }
+#menu-help { width: 360px; max-height: min(42vh, calc(100vh - 300px)); min-height: 120px; scrollbar-color: #6a5233 #0e0d0a; overflow-y: auto; color: #ccc; font-size: 13px; text-align: left; background: #0e0d0a; border: 1px solid #333; border-radius: 6px; padding: 6px 10px; }
+.menu-box { max-height: 100vh; box-sizing: border-box; padding: 12px 0; }
+.keys { display: flex; flex-direction: column; }
+.keyrow { display: flex; justify-content: space-between; align-items: center; padding: 2px 0; border-bottom: 1px solid #1c1a14; }
+.keyrow.fixed { color: #888; }
+.keycell { display: flex; gap: 3px; flex-wrap: wrap; justify-content: flex-end; }
+.keycap { min-width: 22px; padding: 1px 6px; background: #1c1810; color: #f0e0c0; border: 1px solid #6a5233; border-radius: 4px; font: 12px monospace; cursor: pointer; text-align: center; }
+.keyrow.fixed .keycap { cursor: default; border-color: #333; color: #999; background: #121110; }
+.keycap:hover { border-color: #ffd24a; }
+.keycap.add { color: #8a7a5a; }
+.keyreset { margin-top: 6px; padding: 3px 10px; background: #1c1810; color: #c8b898; border: 1px solid #4a3a26; border-radius: 4px; font-size: 12px; cursor: pointer; }
 #menu-help[hidden] { display: none; }
 
 /* Character sheet and equipment */
@@ -215,3 +225,9 @@ body.panning, body.panning canvas { cursor: grabbing; }
 .homemark { position: fixed; transform: translate(-50%, -100%); white-space: nowrap; font: bold 12px sans-serif; color: #1a1200;
   background: #ffd24a; border: 1px solid #fff4c0; border-radius: 9px; padding: 0 6px; box-shadow: 0 0 6px rgba(255, 210, 74, 0.7); }
 .homemark.edge { background: #c8a030; opacity: 0.92; }
+
+/* While the key list is open, the menu drops its big glyph and tagline to make room. */
+#menu.keys-open .menu-glyph, #menu.keys-open .tagline { display: none; }
+
+/* Colours-only far zoom: a ring round the player (Game._mark). */
+#player-mark { position: fixed; width: 14px; height: 14px; margin: -9px 0 0 -9px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 2px #000, 0 0 8px #fff; pointer-events: none; z-index: 4; }

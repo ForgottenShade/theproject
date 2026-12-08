@@ -74,10 +74,17 @@ var Sight = {
   },
 
   // How a remembered cell is drawn: same character, colours faded towards dark blue-grey.
+  _dimCache: {}, _dimN: 0,
   dim: function (look) {
-    var fog = [10, 12, 22];
-    var fg = ROT.Color.interpolate(ROT.Color.fromString(look.fg), [70, 74, 90], 0.65);
-    var bg = ROT.Color.interpolate(ROT.Color.fromString(look.bg), fog, 0.75);
-    return { ch: look.ch, fg: ROT.Color.toHex(fg), bg: ROT.Color.toHex(bg) };
+    // The same colours come up again and again: work each pair out once.
+    var key = look.fg + "|" + look.bg, d = this._dimCache[key];
+    if (!d) {
+      if (++this._dimN > 30000) { this._dimCache = {}; this._dimN = 0; }
+      var fog = [10, 12, 22];
+      var fg = ROT.Color.interpolate(ROT.Color.fromString(look.fg), [70, 74, 90], 0.65);
+      var bg = ROT.Color.interpolate(ROT.Color.fromString(look.bg), fog, 0.75);
+      d = this._dimCache[key] = [ROT.Color.toHex(fg), ROT.Color.toHex(bg)];
+    }
+    return { ch: look.ch, fg: d[0], bg: d[1] };
   }
 };

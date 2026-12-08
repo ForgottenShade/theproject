@@ -28,7 +28,7 @@
 //     ward and a keep where the faction's leader sits on the throne.
 // Upper floors, windows and lamplight: src/game/Floors.js.
 var Town = {
-  SIZE: [400, 140], // a capital is twice the area (sqrt 2 times as wide and as tall)
+  SIZE: [320, 320], // square; a capital is twice the area (sqrt 2 times as wide and as tall: 453 x 453)
 
   // What a town's land looks like, by the kind of land it stands on (Biomes.LAND).
   //   ground / cover: the base tile and what grows on it; fill: how much cover (0.3+ grows in clumps,

@@ -4,8 +4,8 @@ The small roguelike from the three-part
 [RogueBasin rot.js tutorial](https://roguebasin.com/index.php/Rot.js_tutorial),
 built with [rot.js](https://ondras.github.io/rot.js/hp/) and running as an Electron desktop app.
 
-A main menu lets you enter a new world. The world map is 640 x 200 cells, dungeon levels 160 x 50, towns and
-landmark maps 400 x 140; the camera follows you, and `+` / `-` or the mouse wheel zoom from the whole map
+A main menu lets you enter a new world. The world map is 640 x 200 cells, dungeon levels 160 x 50, towns,
+landmark and ground-level maps 320 x 320 (capitals 453 x 453); the camera follows you, and `+` / `-` or the mouse wheel zoom from the whole map
 down to a close-up. The map view fills the window and refits whenever you resize it: a zoom level sets
 the smallest part of the map that must be visible, and the view grows to fill the rest of the screen.
 
@@ -90,6 +90,9 @@ who's married or courting, and what everyone thinks of you, with the town's rece
   rising to 40% at +/-100. Flairs drop off 10 points below the threshold (a marriage at 30: divorce); blood family stays.
   Friends, couples and family get on better, rivals clash more. You can become a townsperson's friend or rival.
   Every day each opinion slips 2% of the way back to 0, so ties that aren't kept up fade and their flairs end.
+- **No romance with children**: nobody under 18 can court, be courted, marry or be flirted with, by townsfolk or by
+  you. Every way a couple starts checks it (`Social.adult`, `_setCouple`, `marry`, `talk`), and a daily sweep clears any
+  romance a child might somehow have.
 - **Singles**: every new town has at least 2 single men and 2 single women of 18-40 (more in bigger towns); if one side runs
   out, a newcomer of that sex arrives within a few months.
 - **Families**: patrilineal surnames (children take the father's; wives keep their own), siblings spread across houses,
@@ -228,7 +231,7 @@ Overworld._passes then cuts mountain passes where a range splits two walkable re
 
 ## Landmarks (src/game/Landmarks.js)
 
-Natural features are placed where they make sense and each has its own 400 x 140 map (press E on it):
+Natural features are placed where they make sense and each has its own 320 x 320 map (press E on it):
 volcanoes (on convergent boundaries: lava, vents, ash, obsidian), canyons (red rock walls and a trail),
 caves (dark, winding organic tunnels with chests and monsters), outcrops (limestone stacks and round
 boulders on the shore), gorges, waterfalls (rapids, falls and mist), blue holes (a dungeon in blues, as deep
@@ -258,10 +261,10 @@ slots, ridden horses saddlebags.
 
 **Ships.** Shipyards are in ports: towns on the sea, a lake or a river, with a harbour square (∪) on the world
 map. Each kingdom's first regional town is put on the coast. In town a port has a quay, piers with berths and a
-shipyard. Ships by draft: keelboat (river: rivers, lakes, close inshore), longship (shallow: rivers and the open
-sea, sail and oars), galley (coastal, oars, fast, fights well, needs 40+ rowers) and corbita (coastal trader), sloop,
+shipyard. Ships by draft: keelboat (river: rivers, lakes, close inshore), longship (shallow: rivers and coastal
+waters, sail and oars), galley (coastal, oars, fast, fights well, needs 40+ rowers) and corbita (coastal trader), sloop,
 cog, junk, small carrack and small frigate (deep: any sea, not rivers). They differ in speed, hold, crew, combat,
-upkeep, berth size and how many carts they carry. Sailing ships go best downwind (the wind shifts every few hours;
+upkeep, berth size and how many carts they carry. Sailing ships go best downwind (the wind is the wind where you are, from the weather: see Weather;
 the HUD shows it), galleys row at the same speed any way. Under-crewed ships are slow; under half the sailors, or
 a galley without rowers, can't move.
 
@@ -331,7 +334,7 @@ Selftest: `vehicleChecks` in main.js (`--vehicles-only` runs just those).
 
 ## Ground level (src/game/Wilds.js)
 
-Every square of the world map has a map at town scale (400 x 140, Town.SIZE). Towns, capitals, sites
+Every square of the world map has a map at town scale (320 x 320, Town.SIZE). Towns, capitals, sites
 (fortresses, ruins, crypts, monuments) and open-air landmarks keep their own maps; every other land square gets
 wild country made to match its land, with the same ground and cover a town there would have (Town.LANDS),
 plus scree and rock for mountain passes and the foot of the ranges, beaches on the coast, patchwork fields on
@@ -343,14 +346,14 @@ farmland and terraces on terraced hills.
   same as on the world map. From a town, site or landmark the same: walk off its edge onto the square beside it,
   and walk off a wild square into a town's square to come into the town on that side (scaled to its size).
 - **It tiles.** Nothing is decided per map: every tile is a function of its place in one grid over the whole
-  world (x + 400 x square). The border between two kinds of land wanders (the position is pushed about by
+  world (x + 320 x square). The border between two kinds of land wanders (the position is pushed about by
   low-frequency noise before the world square under it is looked up), clumps of trees and pools come from noise,
   scattered things from a hash. Roads, rivers and streams run from the middle of the square to a point on each
   edge they cross, and that point is a hash of the edge, so both squares pick the same one. Trails are cut
   from the middle to every edge you can walk across (through rock, fords over rivers), so you can't get stuck.
 - **Time** (spool's choice): crossing a square on foot takes as long as one step onto it on the world map. A step
-  east or west is the square's world-map minutes / 400, north or south / 140 (about 1.2 s and 3.4 s on grass;
-  roads use the road time). Anything that isn't a step (waiting, fighting) takes the north-south time. The clock
+  is the square's world-map minutes / 320 (about 1.5 s on grass; roads use the road time).
+  Anything that isn't a step (waiting, fighting) takes the same. The clock
   moves in whole minutes; the rest carries over. Horses and carts don't speed you up at ground level yet.
 - A dungeon's or a cave's square has its way in (`>`) near the middle; climbing back out brings you there.
 - Your caravan follows you from square to square, and is with you again when you go back to the world map.
@@ -374,11 +377,88 @@ squares beside you in idle time just after (Wilds.PREFETCH), so crossing an edge
 left on the ground there (chests, remains) is kept aside and put back.
 - Selftest: `wildsChecks` in main.js, `npm run selftest -- --wilds-only` (about 20 s).
 
+## Looks: square cells, smooth colours, roofs (src/game/Game.js, src/game/Tiles.js, src/game/Roofs.js)
+
+**Square cells.** Every map cell is square and 1.25 times the size of its glyph (`Game.PAD`), so each character has
+room round it. Zoom levels still set how many cells must fit; the glyph size follows.
+
+**Square maps** (spool's choice, 2026-12-07). Towns, landmarks and ground-level squares are 320 x 320 (about the
+old 400 x 140 area x 1.8), capitals sqrt 2 bigger (453 x 453), sites square at about their old areas (fortress
+200, ruins 136, crypt 126, monument 106). In a square capital the city rings the castle on every side (City.build:
+the castle's size goes by the map's area, the rings are circles). Ground-level borders wander by a share of the
+map's size (Wilds.WARP), so they look the same whatever the shape.
+
+**Far zoom draws colours only.** Zoom 0 shows the whole map. When the cells get smaller than a readable glyph
+(`Game.TINY`, 5 px) no letters are drawn: just the colours, people as dots of their colour, and a white ring round
+you (`#player-mark`). The whole view is then one small picture, a pixel a cell (`Game._farBase`): each cell's
+colour is kept and only worked out again when it can have changed (entering or leaving a room, borders, what's
+near you, what you see now on fogged maps); daylight, fading and lamplight are a multiply per pixel. Drawing and
+colouring 100,000+ cells one by one every turn was the lag. Measured (cloud machine, a turn at zoom 0): a capital
+shown whole about 500 ms before, about 15 ms now; a town 160 ms before, under 10 ms now.
+
+**Colour.** Ground no longer gets a random shade per tile. Two layers of smooth noise over the tile's position are
+blended (`Tiles.tone`): a broad one makes patches a couple of dozen tiles across lighter or darker, a finer one tints
+tiles warmer or cooler. Then the renderer paints natural ground and water as one smooth picture under the glyphs
+(`Game._paintBackgrounds`): each cell's colour is stretched with bilinear filtering, so colours fade from square to
+square. Land and water are separate pictures, each cut to its own squares, so shores stay sharp, while water fades
+into water (coast into ocean, river into sea). Buildings, roads, fields and furniture stay crisp squares. On the
+world map each cell is drawn 3x3 pixels first, so the gradient between biomes is a thin band at the square's edge.
+Which tiles blend: `Tiles.blend` (1 land, 2 water, 0 crisp).
+
+**Roofs.** In towns, capitals, sites and open landmarks a building shows its roof from outside (terracotta, slate,
+thatch or shingles, picked by the land). Step inside and the roof over the room you're in lifts off, with its
+walls; the building's other rooms stay roofed, and the people in them are hidden. In a doorway you see the rooms on
+both sides. Rooms come from the cells (indoor tiles joined side by side; doors split them) and are worked out again
+when you enter a level or build something there.
+
+**Doors.** On a roof, doors show as + (shut) or ' (open), so you can see the ways in. Walking through a door opens
+it and it stays open; **C** shuts (or opens) a door next to you. An open door joins its two sides: the roof stays
+off every room you can reach through open doors from where you stand, and from the street you see into a room whose
+front door is open. With every door in a house open, you see the whole house.
+
+**Relief** (src/game/Terrain.js). Light falls from the upper left. On the world map every square has a height (the
+plates' elevation and relief, plus the kind of land: plains low, hills higher, peaks highest; water flat): slopes
+facing the light are brighter, slopes facing away darker, and peaks cast shadows down-right. On town, ground-level,
+site and landmark maps the tall things (trees, rocks, crags, cliffs, hedges, and buildings' walls and roofs) cast a
+short shadow down-right onto the ground.
+
+## The sea: coastal waters, deep ocean, trenches (Overworld._seas)
+
+Sea squares (not lakes) are one of three kinds; `cell.type` stays `"water"`, `cell.sea` says which:
+- **Coastal waters** (light blue): within 2 squares of any shore, and out over the continental shelf (where the
+  plates sit only a little below sea level), up to 3 world squares out.
+- **Deep ocean** (dark blue): everything further out.
+- **Ocean trenches**: 3-5 long, narrow canyons along plate boundaries out in the deep ocean, 16-26 world squares
+  long at most. Each is deepest along the middle of its axis and shallows towards both ends and both sides;
+  `cell.depth` (0-1) sets how dark the water is, and each trench has its own greatest depth.
+Shallow-draft ships (keelboats, longships, galleys, the corbita) can't enter the deep ocean or trenches; sloops,
+cogs, junks, carracks and frigates can (`Vehicles.navigable`). The status bar and right-click name each kind.
+
+Selftest: `lookChecks` in main.js, `npm run selftest -- --looks-only` (about a minute; also checks the no-romance-with-children rule).
+
+## Weather (src/game/Weather.js)
+
+Winds, clouds, rain, snow, thunderstorms and dust storms, worked out hour by hour on a coarse grid over the world map (one weather square is 4 x 4 world squares, 160 x 50 in all).
+
+- **Seasons.** A year is `Clock.YEAR` = 96 days, 24 per season; day 1 is the first day of spring in the north. The north (top half of the map) has summer while the south has winter. The status bar shows the season where you are.
+- **Winds.** Pressure comes from belts either side of the equator (low at the equator, high round the tropics, low in the middle latitudes, high at the poles), a high over each warm ocean, and the land (low over land in summer, high in winter). The belts follow the sun north and south. Wind turns round the highs (clockwise in the north, anticlockwise in the south) and leaks out of them into the lows. That gives easterly trade winds, westerlies and polar easterlies, and winds that circle the oceans all year. Near coasts the land's summer low / winter high makes monsoon winds that blow in from the sea in summer and reverse in winter.
+- **Rain from the hills.** Warm sea fills the air with moisture and the wind carries it inland. Over land it loses a little all the time and a lot where the wind is pushed uphill (the air rises, cools and rains). The windward side of hills and mountains is wet and cloudy, the land behind them dry: a rain shadow.
+- **Weather systems** drift with the wind and swell and fade over a few days: rain fronts start over moist sea; thunderstorms grow where it's hot and wet; dust storms rise over hot dry deserts and steppes. Snow falls where it's freezing.
+- **Travel.** Every kind of weather slows you on the world map and at ground level (rain about +15-45%, thunderstorms +40-80%, snow +25-85% plus lying snow, dust storms +35-100%; `Weather.SLOW`). Hover the weather in the status bar to see by how much. At sea the wind is the wind where your ship is: a strong wind speeds you running before it and slows you beating into it, a calm slows every heading, a gale makes you reef (`Vehicles.windEffect`). Storms at sea slow you too.
+- **What you see.** On the two far (colours-only) zooms: the clouds, drifting round the oceans, dark thunderheads with lightning, white snow clouds, tan dust. Closer in on the world map the same clouds show faintly (`WeatherFX.FAINT`), so you can tell which squares have weather, with rain streaks, snowflakes, blowing dust and lightning flashes where it falls. On settlement maps up close there are no clouds, just what's falling. On settlement maps (towns, sites, ground level) snow lying on the ground whitens it and the roofs (not water); the world map never shows lying snow. Indoors the weather outside is faint. The weather is drawn on its own canvas over the map, from a cached picture and a few hundred particles, and only animates while something falls in view.
+- **Messages.** You're told when it starts or stops raining, snowing, storming or blowing dust where you are.
+- **Saves.** The weather systems, the lying snow, the weather clock and its own random state are saved (`Save.STATE.Weather`); everything else is worked out again from the world on load.
+- **Selftest:** `weatherChecks` (~30 checks), `--weather-only` runs just those (~1 min, add `--shots` for screenshots). `--weather-dump` writes the fields at midsummer and midwinter to `selftest-output/weather-fields.json`.
+
+## Flat ground and panning
+
+Flat natural ground (plains, sand, grass, open water: the marks in `Game.FLAT`) is drawn as its colour only, on the world map and on settlement maps; trees, hills, mountains, rocks, roads, buildings and places keep their marks. Panning (middle-drag) doesn't work out your line of sight again, dimmed colours for remembered squares are cached (`Sight.dim`), see-through empty cells aren't drawn at all, and the smooth land layer skips its cut-out when nothing in view is unexplored. A one-square pan at zoom 2 on a well-explored world went from about 76 ms to about 40 ms on the cloud test machine. `--pan-profile` times each part of a pan at every zoom.
+
 ## World map vision
 
 The world map has fog of war too (Sight.world in src/systems/FOV.js): you see about 12 squares, 18 standing on
 a hill. Each hill between you and a square blocks half the view, so one hill hides nothing and two hide
-what's behind them; a mountain blocks it (you still see the mountain). Towns and roads are known from the
+what's behind them; a mountain blocks it (you still see the mountain). Towns (and their harbours) are known from the
 start; a bought dungeon map marks the dungeon's entrance too. Caravans and tax collectors only show in sight.
 
 ## Pause menu and dev mode
@@ -388,6 +468,16 @@ tab. Its **Dev mode** toggle gives perfect vision everywhere, infinite HP, gold 
 stack (999), and no hunger or fatigue. Townsfolk get an orange "Dev: set their opinion of you..." line
 (-100 = rival, 0, 100 = friend), and anyone joins you for free (children, shopkeepers, guards, rulers,
 travelling adventurers), past the usual limit of 3.
+
+## Saving and loading (src/systems/Save.js, preload.js)
+
+- **Esc > Save game** saves into one of 3 slots; **Load game** lists the slots and the autosave. The main menu shows **Continue** (the newest save) once there is one.
+- **Autosave** every 5 real minutes while you play (not while a window or menu is open), and when you quit from the menu.
+- Files: `%APPDATA%\rotjs-tutorial-app\saves\` (Electron's userData folder, named after package.json): `slotN.sav` (the game, gzipped JSON, about 6 MB) and `slotN.json` (place, day and time for the list). The page has no Node access; `preload.js` gives it `window.saveFiles` (list, write, read, remove), handled in `main.js`.
+- What's saved: everything that changes. The world map can't be rebuilt from its seed (it shares the random number generator), so it's saved as it is, with every town, dungeon level, site and upper floor you've visited, all the people, monsters, chests, your gear, companions, caravans, ships, homes, businesses, quests, the clock, the economy and the RNG state. Wild ground-level squares are not saved: they're made again from `ow.seed` (only chests left on them are kept).
+- How: `Save.snapshot()` walks the object graph and numbers every object, so pointers (a person to their level, a level to its people) survive. Objects remember their constructor (Player, Villager, Container...) to get their methods back. Fixed tables (tiles, items, monsters) are saved as their path (`{ $s: "Tiles.grass" }`) so they stay the same objects. Schedulers and the engine are rebuilt on load.
+- New state on a module (a new `var Thing = {...}` system, or a new key on one) must be added to `Save.STATE`, or it resets on load. Keys in CAPITALS and `_`-keys not listed there are treated as fixed data.
+- Selftest: `xvfb-run -a npx electron . --selftest --save-only --no-sandbox` (round trips in a town, a dungeon and a wild square, the menu buttons, the autosave; part of the full selftest too).
 
 ## Time, food and sleep
 

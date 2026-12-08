@@ -146,6 +146,7 @@ var Estate = {
   raise: function (h, kind) {
     var p = h.plot, L = this.levelOf(h), cells = L.cells;
     var put = function (x, y, type) { cells[x + "," + y] = Tiles.make(type, x, y); };
+    if (typeof Roofs !== "undefined") { Roofs.reset(L); Terrain.reset(L); }
     var s = p.slots[kind === "office" ? "office" : "addon"];
     var r = City.plotRect(p, s[0], s[1], s[2], s[3]);
     var b = City._building(cells, r[0], r[1], r[2], r[3], kind, kind === "office" ? "Trade office" : this.BUILD[kind].name, put);

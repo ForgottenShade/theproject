@@ -3,13 +3,50 @@
 // checks combat, Pedro's vision, the heavy swing, equipment and click-to-move, and
 // exits non-zero if the page logged errors or a check failed. (No screenshot: on some Windows GPUs
 // capturePage never resolves, which used to hang the test.)
-const { app, BrowserWindow, screen } = require('electron');
+const { app, BrowserWindow, screen, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const zlib = require('zlib');
 
 const SELFTEST = process.argv.includes('--selftest');
 // The ground-level benchmark measures memory: let the page run the garbage collector and read exact heap sizes.
 if (process.argv.includes('--wilds-bench')) { app.commandLine.appendSwitch('js-flags', '--expose-gc'); app.commandLine.appendSwitch('enable-precise-memory-info'); }
+
+// Save files (src/systems/Save.js, through preload.js): <userData>/saves/<name>.sav is the gzipped game,
+// <name>.json a few lines about it for the load list. The selftest uses a folder of its own in temp.
+const SAVE_DIR = () => SELFTEST ? path.join(app.getPath('temp'), 'theproject-selftest-saves') : path.join(app.getPath('userData'), 'saves');
+const saveName = (n) => { if (!/^[a-z0-9_-]{1,40}$/i.test(String(n))) throw new Error('bad save name'); return String(n); };
+function saveHandlers() {
+  ipcMain.handle('saves:dir', () => SAVE_DIR());
+  ipcMain.handle('saves:list', () => {
+    const dir = SAVE_DIR();
+    if (!fs.existsSync(dir)) return [];
+    return fs.readdirSync(dir).filter((f) => f.endsWith('.json') && fs.existsSync(path.join(dir, f.replace(/\.json$/, '.sav'))))
+      .map((f) => { try { return JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); } catch (e) { return null; } }).filter(Boolean);
+  });
+  ipcMain.handle('saves:write', async (e, name, text, meta) => {
+    const dir = SAVE_DIR(), n = saveName(name);
+    fs.mkdirSync(dir, { recursive: true });
+    const gz = await new Promise((res, rej) => zlib.gzip(Buffer.from(text, 'utf8'), { level: 6 }, (err, b) => (err ? rej(err) : res(b))));
+    // Write to a temp file first, so a crash mid-save never leaves a broken save.
+    const tmp = path.join(dir, n + '.sav.tmp');
+    fs.writeFileSync(tmp, gz);
+    fs.renameSync(tmp, path.join(dir, n + '.sav'));
+    fs.writeFileSync(path.join(dir, n + '.json'), JSON.stringify(Object.assign({}, meta, { name: n, bytes: gz.length })));
+    return gz.length;
+  });
+  ipcMain.handle('saves:read', async (e, name) => {
+    const f = path.join(SAVE_DIR(), saveName(name) + '.sav');
+    if (!fs.existsSync(f)) return null;
+    const buf = fs.readFileSync(f);
+    return await new Promise((res, rej) => zlib.gunzip(buf, (err, b) => (err ? rej(err) : res(b.toString('utf8')))));
+  });
+  ipcMain.handle('saves:remove', (e, name) => {
+    const n = saveName(name), dir = SAVE_DIR();
+    for (const ext of ['.sav', '.json']) { const f = path.join(dir, n + ext); if (fs.existsSync(f)) fs.unlinkSync(f); }
+    return true;
+  });
+}
 
 function createWindow() {
   // Open at most of the screen; the map view refits itself whenever the window is resized.
@@ -22,7 +59,7 @@ function createWindow() {
     backgroundColor: '#000000',
     title: 'The Project',
     // The selftest keeps timers at full speed even when the window is covered (Windows throttles hidden windows).
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: !SELFTEST },
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: !SELFTEST, preload: path.join(__dirname, 'preload.js') },
   });
   if (SELFTEST) runSelftest(win);
   else win.loadFile(path.join(__dirname, 'index.html'));
@@ -63,7 +100,8 @@ async function runSelftest(win) {
   };
   const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) errors.push('check failed: ' + what); };
 
-  const only = ['--social-only', '--vehicles-only', '--sites-only', '--estate-only', '--wilds-only', '--wilds-bench'].some((f) => process.argv.includes(f));
+  await js(`Weather.slows = false; true`); // steps are timed exactly in the checks below; weatherChecks turns it back on
+  const only = ['--looks-only', '--social-only', '--vehicles-only', '--sites-only', '--estate-only', '--wilds-only', '--wilds-bench', '--save-only', '--weather-only', '--pan-profile'].some((f) => process.argv.includes(f));
   for (let round = 0; round < (only ? 0 : 3); round++) {
     // Main menu -> new world
     if (round === 0) await shot('menu.png');
@@ -119,6 +157,20 @@ async function runSelftest(win) {
   }
   if (process.argv.includes('--wilds-bench')) {
     await wildsBench(js);
+  } else if (process.argv.includes('--pan-profile')) {
+    await js(`document.getElementById('menu-new').click(); true`);
+    await panProfile(js);
+  } else if (process.argv.includes('--weather-only')) {
+    await js(`document.getElementById('menu-new').click(); true`);
+    await weatherChecks(js, key, click, check, shot);
+    if (process.argv.includes('--weather-shots')) await weatherShots(js, shot);
+    if (process.argv.includes('--diary-shots')) await diaryShots(js, shot);
+  } else if (process.argv.includes('--looks-only')) {
+    await js(`document.getElementById('menu-new').click(); true`);
+    await lookChecks(js, key, click, check, shot);
+  } else if (process.argv.includes('--save-only')) {
+    await js(`document.getElementById('menu-new').click(); true`);
+    await saveChecks(js, key, click, check, shot);
   } else if (process.argv.includes('--wilds-only')) {
     await js(`document.getElementById('menu-new').click(); true`);
     await wildsChecks(js, key, click, check, shot);
@@ -155,6 +207,9 @@ async function runSelftest(win) {
     await estateChecks(js, key, click, check, shot);
     await wildsChecks(js, key, click, check, shot);
     await combatChecks(js, key, click, check, shot);
+    await lookChecks(js, key, click, check, shot);
+    await saveChecks(js, key, click, check, shot);
+    await weatherChecks(js, key, click, check, shot);
   }
 
   // The map view refits when the window changes size: the canvas changes size with the window and
@@ -675,8 +730,8 @@ async function questChecks(js, key, click, check, shot) {
 
   // World-map vision.
   await js(`Game._switchTo(Game.overworld, Game.overworld.town); true`);
-  check(await q(`(() => { const ow = Game.overworld; return ow.fog && Object.values(ow.pois).filter(p => p.kind === 'town').every(t => !!ow.memory[t.pos.join(',')]) && Object.keys(ow.cells).filter(k => ow.cells[k].road).every(k => !!ow.memory[k]); })()`),
-    'the world map has fog; towns and roads are known from the start');
+  check(await q(`(() => { const ow = Game.overworld; return ow.fog && Object.values(ow.pois).filter(p => p.kind === 'town').every(t => !!ow.memory[t.pos.join(',')]) && Object.keys(ow.cells).filter(k => ow.cells[k].road && !ow.pois[k] && !(Game.visible || {})[k]).some(k => !ow.memory[k]); })()`),
+    'the world map has fog; towns are known from the start, roads are not');
   check(await q(`(() => { const v = Game.visible, ks = Object.keys(v); const p = Game.player; return ks.length > 20 && ks.every(k => { const q = k.split(',').map(Number); return Math.max(Math.abs(q[0] - p._x), Math.abs(q[1] - p._y)) <= Sight.WORLD_HILL; }) && Object.keys(Game.overworld.memory).length < Object.keys(Game.overworld.cells).length; })()`),
     'you see a small radius around you on the world map');
   check(await q(`(() => { const mk = (types) => { const cells = {}; for (let x = 0; x < 12; x++) for (let y = 0; y < 3; y++) cells[x + ',' + y] = Tiles.make('plain', x, y); types.forEach(([x, t]) => cells[x + ',1'] = Tiles.make(t, x, 1)); return { cells }; };
@@ -1672,6 +1727,7 @@ async function combatChecks(js, key, click, check, shot) {
 }
 
 app.whenReady().then(() => {
+  saveHandlers();
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
@@ -1985,3 +2041,469 @@ async function wildsBench(js) {
   console.log('bench: on demand, stepping over an edge (ms): ' + od);
   console.log('bench: done in ' + Math.round((Date.now() - t0) / 1000) + ' s');
 }
+
+// Square cells, smooth colours, roofs, and the kinds of sea (coastal waters, deep ocean, trenches).
+async function lookChecks(js, key, click, check, shot) {
+  // Controls: a short list that scrolls inside the menu, every key rebindable.
+  check(await js(`(() => { Menu.open(); const h = document.getElementById('menu-help'); document.getElementById('menu-controls').click();
+      const rows = h.querySelectorAll('.keyrow').length, quit = document.getElementById('menu-quit').getBoundingClientRect();
+      const ok = !h.hidden && rows >= 25 && h.scrollHeight > h.clientHeight && h.clientHeight <= window.innerHeight * 0.5 && quit.bottom <= window.innerHeight && quit.top >= 0;
+      document.getElementById('menu-controls').click(); Menu.close(); return ok; })()`), 'Controls is a compact key list that scrolls, and the menu buttons stay on screen');
+  check(await js(`(() => { Keys.reset(); Keys.bind('attack', 'g', 0); const a = Player.ATTACK_KEYS.g && Player.ATTACK_KEYS.G && !Player.ATTACK_KEYS.f && Keys.is('attack', 'G');
+      Keys.bind('attack', 'q', 0); const b = Keys.is('attack', 'q') && !Keys.is('dodge', 'q') && !Player.DODGE_KEYS.q; Keys.bind('up', 'k'); const c = Player.KEY_MAP.k === 0;
+      const saved = JSON.parse(localStorage.getItem(Keys.STORE)); Keys.reset(); return a && b && c && saved.attack.includes('q') && Player.ATTACK_KEYS.f && Player.DODGE_KEYS.q; })()`), 'rebinding a key changes what it does (and frees it from its old action), and is saved');
+  await js(`InventoryUI.closeShop(); InventoryUI.closeChest(); InventoryUI.toggle(false); Menu.close(); if (!Game.running) Game.newWorld(); Game._switchTo(Game.overworld, Game.overworld.start); Game.setZoom(5); true`);
+  check(await js(`(() => { const o = Game.display.getOptions(), c = Game.display.getContainer(); const cw = c.width / Game.view[0], ch = c.height / Game.view[1];
+      return o.forceSquareRatio && o.spacing === 1.25 && cw === ch && cw >= o.fontSize * 1.25 - 0.01 && cw <= o.fontSize * 1.25 + 1; })()`), 'map cells are square, 1.25 times the size of their glyph');
+  // Square settlement maps, and the colours-only far zoom.
+  check(await js(`Town.SIZE[0] === Town.SIZE[1] && Object.values(Sites.SIZE).every(s => s[0] === s[1]) && Wilds.size()[0] === Wilds.size()[1]`), 'town, landmark, site and ground-level maps are square');
+  check(await js(`(() => { Game.enterTown(Game.overworld.town); const L = Game.level; Game.setZoom(0); Game.render(); Game.display._tick();
+      const glyphs = Object.values(Game.display._data).filter(e => e[2] && e[2] !== ' ' && e[2] !== '').length;
+      const cam = Game.camera(), px = Game._farCanvas.getContext('2d').getImageData(Game.player.getX() - cam[0], Game.player.getY() - cam[1], 1, 1).data;
+      const want = ROT.Color.fromString(Game.player.getColor()), lt = Clock.light(), p = Game._farOn && [0, 1, 2].every(j => Math.abs(px[j] - Math.round(want[j] * lt[j] / 255)) <= 1);
+      const m = document.getElementById('player-mark'), r = m && m.getBoundingClientRect(), c = Game.display.getContainer().getBoundingClientRect();
+      const ok = L.width === L.height && Game.view[0] === L.width && Game.view[1] === L.height && Game._tiny && glyphs === 0 && p && m && !m.hidden &&
+        r.left + r.width / 2 >= c.left && r.left + r.width / 2 <= c.right && r.top + r.height / 2 >= c.top && r.top + r.height / 2 <= c.bottom;
+      Game.setZoom(1); Game.render(); const one = Game._tiny && Game._farOn; Game.setZoom(5); Game.render(); const back = !Game._tiny && m.hidden && one; Game.leaveTown(); return ok && back; })()`), 'zoomed all the way out a square town fits whole, drawn as colours only (no letters), people as dots and a ring round you; zooming in brings the letters back');
+  check(await js(`(() => { const cap = Game.overworld.towns.find(t => t.capital); Game._switchTo(Game.overworld, cap.pos); Game.enterTown(cap.pos); const L = Game.level, c = L.castle;
+      const mid = (c.top + c.bottom) / 2, ok = L.width === L.height && mid > L.height * 0.3 && mid < L.height * 0.6 && L.city.rings.length >= 3 && L.city.buildings.length >= 300;
+      Game.leaveTown(); Game._switchTo(Game.overworld, Game.overworld.start); return ok; })()`), 'a square capital: the castle stands near the middle with the city ringed round it');
+  check(await js(`(() => { const a = Tiles.make('grass', 30, 40), b = Tiles.make('grass', 30, 40), far = []; let near = 0, spread = 0;
+      for (let i = 0; i < 200; i++) { const x = 3 * i, y = (7 * i) % 120; const p = ROT.Color.fromString(Tiles.make('grass', x, y).bg), q = ROT.Color.fromString(Tiles.make('grass', x + 1, y).bg), r = ROT.Color.fromString(Tiles.make('grass', x + 37, y + 19).bg);
+        near += Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) + Math.abs(p[2] - q[2]); spread += Math.abs(p[0] - r[0]) + Math.abs(p[1] - r[1]) + Math.abs(p[2] - r[2]); }
+      return a.bg === b.bg && near < spread * 0.6 && spread > 0; })()`), 'ground colour comes from smooth noise: next-door tiles are alike, far apart ones differ');
+  check(await js(`Tiles.blend('grass') === 1 && Tiles.blend('taiga') === 1 && Tiles.blend('water') === 2 && Tiles.blend('coast') === 2 && Tiles.blend('bwall') === 0 && Tiles.blend('road') === 0`), 'natural ground blends as land, water as water, buildings and roads stay crisp');
+  check(await js(`(() => { Game.overworld.fog = false; Game.render(); const g = Game._bgJob.grp; let l = 0, w = 0, h = 0; for (const v of g) { if (v === 1) l++; else if (v === 2) w++; else h++; } Game.overworld.fog = true; Game.render(); return l > 0 && w > 0 && h > 0 && Game._bgJob.k === 3; })()`), 'the world map draws land and water smooth (thin bands between biomes) and towns and roads crisp');
+  check(await js(`(() => { const ow = Game.overworld, W = ow.width; const n = {}; let shoreOk = true, lakeOk = true;
+      for (const k in ow.cells) { const c = ow.cells[k]; if (c.type === 'lake' && c.sea) lakeOk = false; if (c.type !== 'water') continue; n[c.sea] = (n[c.sea] || 0) + 1;
+        const [x, y] = k.split(',').map(Number); for (const d of ROT.DIRS[4]) { const o = ow.cells[(x + d[0]) + ',' + (y + d[1])]; if (o && o.type !== 'water' && o.type !== 'lake' && c.sea !== 'coast') shoreOk = false; } }
+      return n.coast > 1000 && n.ocean > 1000 && n.trench > 50 && shoreOk && lakeOk; })()`), 'the sea is coastal waters along every shore (not lakes), deep ocean further out, and trenches');
+  check(await js(`(() => { const t = Overworld.trenches, ow = Game.overworld; const d = []; for (const k in ow.cells) { const c = ow.cells[k]; if (c.sea === 'trench') d.push(c.depth); }
+      const lo = Math.min(...d), hi = Math.max(...d); return t.length >= 2 && t.length <= 5 && lo < 0.3 && hi > 0.45 && d.every(v => v > 0 && v <= 1); })()`), 'a few ocean trenches, deepest along the middle, their depth varying');
+  check(await js(`(() => { const ow = Game.overworld; const T = Overworld.tect; let on = 0, all = 0; for (const k in ow.cells) { if (ow.cells[k].sea !== 'trench') continue; const [x, y] = k.split(',').map(Number); all++; if (T.dist[y * ow.width + x] <= 4) on++; } return all > 0 && on / all > 0.9; })()`), 'trenches lie along plate boundaries');
+  check(await js(`(() => { const ow = Game.overworld, V = Vehicles; let coast = null, deep = null, trench = null;
+      for (const k in ow.cells) { const c = ow.cells[k]; const p = k.split(',').map(Number); if (!coast && c.sea === 'coast' && V.landDist(ow)[p[1] * ow.width + p[0]] > 3) coast = p; if (!deep && c.sea === 'ocean') deep = p; if (!trench && c.sea === 'trench') trench = p; }
+      return V.navigable('longship', ...coast) && V.navigable('galley', ...coast) && !V.navigable('keelboat', ...coast) && !V.navigable('longship', ...deep) && !V.navigable('corbita', ...deep) && !V.navigable('galley', ...trench)
+        && V.navigable('cog', ...deep) && V.navigable('frigate', ...trench); })()`), 'shallow-draft ships keep to coastal waters; deep-water ships sail the ocean and over trenches');
+  check(await js(`(() => { const ow = Game.overworld; const c = Object.keys(ow.cells).find(k => ow.cells[k].sea === 'trench'); const p = c.split(',').map(Number); Game.player._x = p[0]; Game.player._y = p[1]; return /Ocean trench/.test(UI._where()); })()`), 'standing on a trench, the status bar names it');
+
+  // Roofs.
+  await js(`Game.enterTown(); Game.setZoom(5); true`);
+  const r = await js(`(() => { const L = Game.level, R = Roofs.of(L);
+      let pick = null; for (const k in R.doors) { const [x, y] = k.split(',').map(Number); for (const d of ROT.DIRS[4]) { const ok = (x + d[0]) + ',' + (y + d[1]), ik = (x - d[0]) + ',' + (y - d[1]); const oc = L.cells[ok];
+        if (oc && oc.passable && R.room[ok] === undefined && !R.doors[ok] && R.room[ik] !== undefined && L.cells[ik].passable) { pick = { out: [x + d[0], y + d[1]], in: [x - d[0], y - d[1]], room: R.room[ik] }; break; } } if (pick) break; }
+      return JSON.stringify(pick); })()`);
+  const pk = JSON.parse(r);
+  check(!!pk && await js(`(() => { const L = Game.level, R = Roofs.of(L); Game.player._x = ${pk.out[0]}; Game.player._y = ${pk.out[1]}; Game.render();
+      const open = Game._roofOpen; return Object.keys(open).length === 0 && !!Roofs.cover(L, '${pk.in.join()}', open); })()`), 'from outside, a building shows its roof');
+  check(!!pk && await js(`(() => { const L = Game.level, R = Roofs.of(L); Game.player._x = ${pk.in[0]}; Game.player._y = ${pk.in[1]}; Game.render(); const open = Game._roofOpen;
+      const mine = Object.keys(R.room).filter(k => R.room[k] === ${pk.room}); const other = Object.keys(R.room).find(k => R.room[k] !== ${pk.room});
+      const walls = Object.keys(R.walls).filter(k => R.walls[k].includes(${pk.room}));
+      return mine.every(k => !Roofs.cover(L, k, open)) && walls.every(k => !Roofs.cover(L, k, open)) && !!Roofs.cover(L, other, open); })()`), 'inside, the roof over your room (and its walls) is gone; other buildings stay roofed');
+  await js(`(() => { const cap = Game.overworld.towns.find(t => t.capital); Game._switchTo(Game.overworld, cap.pos); Game.enterTown(cap.pos); })(); true`);
+  check(await js(`(() => { const L = Game.level, R = Roofs.of(L); const byB = {};
+      // two rooms that share an inner wall: stand in one, the other stays roofed
+      for (const k in R.walls) { const ids = R.walls[k]; if (ids.length >= 2) { const a = ids[0], b = ids[1]; const ka = Object.keys(R.room).find(q => R.room[q] === a && L.cells[q].passable); const kb = Object.keys(R.room).find(q => R.room[q] === b);
+        if (!ka || !kb) continue; const p = ka.split(',').map(Number); Game.player._x = p[0]; Game.player._y = p[1]; Game.render(); const open = Game._roofOpen;
+        return !Roofs.cover(L, ka, open) && !!Roofs.cover(L, kb, open) && !Roofs.cover(L, k, open); } } return false; })()`), 'in a building with several rooms, only the room you are in loses its roof');
+  check(await js(`(() => { const L = Game.level, R = Roofs.of(L); const open = Game._roofOpen; const hidden = L.beings.filter(b => b.isAlive() && Roofs.cover(L, b.getX() + ',' + b.getY(), open));
+      if (!hidden.length) return true; const b = hidden[0]; const sx = b.getX() - Game.camera()[0], sy = b.getY() - Game.camera()[1]; const d = Game.display._data[sx + ',' + sy];
+      return !d || d[2] !== b.getChar(); })()`), 'people inside other rooms are hidden under the roof');
+  await shot('looks-capital.png');
+
+  // No romance with a child, by any path.
+  await js(`Game._switchTo(Game.overworld, Game.overworld.start); Game.enterTown(); true`);
+  check(await js(`(() => { const S = Social, L = Game.level; const ppl = L.social.people.filter(p => p.alive);
+      const kid = ppl.find(p => S.age(p) < S.ROMANCE_AGE && S.age(p) >= 10), grown = ppl.find(p => S.age(p) >= 20 && S.age(p) < 40 && !S.partner(p) && p.sex !== (kid && kid.sex));
+      if (!kid || !grown) return 'no kid/adult ' + !!kid + !!grown;
+      const a = !S.adult(kid) && !S.canRomance(kid, grown) && !S.canRomance(grown, kid) && !S.canRomanceYou(kid);
+      const b = S._setCouple(kid, grown, true) === false && !kid.partnerId && !grown.partnerId && !(S.pairs[S.key(kid, grown)] || { flairs: {} }).flairs.romantic;
+      S.marry(kid, grown); const c = (S.pairs[S.key(kid, grown)] || {}).kin !== 'spouse';
+      kid.opinions.player = 100; let d = true; for (let i = 0; i < 30; i++) { kid._chatDay = -1; S.talk(kid, 'flirt'); kid.opinions.player = 100; if (S.playerHas(kid, 'romantic')) d = false; }
+      return a && b && c && d ? true : [a, b, c, d].join(); })()`) === true, 'no romance with a child: not between townsfolk, not with you, no couple or wedding forced');
+  check(await js(`(() => { const S = Social, L = Game.level; const kid = L.social.people.find(p => p.alive && S.age(p) < S.ROMANCE_AGE && S.age(p) >= 10);
+      kid.playerFlairs = kid.playerFlairs || {}; kid.playerFlairs.romantic = true; S._noChildRomance(L); return !S.playerHas(kid, 'romantic') && !kid.partnerId; })()`), 'a daily sweep clears any romance a child somehow has');
+  check(await js(`(() => { const S = Social; Game.passTime(24 * 60 * 40); const bad = []; S.settlements.forEach(L => L.social.people.forEach(p => { if (!p.alive) return; const o = S.partner(p); if ((o && (!S.adult(p) || !S.adult(o))) || (S.playerHas(p, 'romantic') && !S.adult(p))) bad.push(p.first); })); return bad.length === 0; })()`), 'after 40 days of town life, no child has a partner');
+
+  // Relief shading: slopes facing away from the light and shadows of tall things are darker.
+  check(await js(`(() => { const ow = Game.overworld; const f = Terrain.shade(ow), W = ow.width; let lo = 0, hi = 0, sh = 0, n = 0;
+      for (let i = 0; i < f.length; i++) { if (f[i] < 0.97) lo++; if (f[i] > 1.03) hi++; }
+      for (const k in ow.cells) { const t = Tiles[ow.cells[k].type]; if (!t || !t.peak) continue; const [x, y] = k.split(',').map(Number); const c = ow.cells[(x + 1) + ',' + (y + 1)]; if (!c || Tiles[c.type].peak || c.type === 'water') continue; n++; if (f[(y + 1) * W + x + 1] < 1) sh++; }
+      return lo > 500 && hi > 500 && n > 0 && sh / n > 0.6; })()`), 'the world map is shaded by height: lit and shadowed slopes, mountains cast shadows');
+  check(await js(`(() => { const L = Game.level, f = Terrain.shade(L), h = Terrain.heights(L), W = L.width; let n = 0, dark = 0;
+      for (const k in L.cells) { const [x, y] = k.split(',').map(Number); if (h[y * W + x] < 1) continue; const j = (y + 1) * W + x + 1, o = L.cells[(x + 1) + ',' + (y + 1)]; if (!o || h[j] > 0 || !o.passable) continue; n++; if (f[j] < 1) dark++; }
+      return n > 10 && dark / n > 0.9; })()`), 'in town, trees, rocks and buildings cast shadows down and to the right');
+
+  // Doors under roofs (in a capital: its keep and halls have inner doors).
+  await js(`(() => { const cap = Game.overworld.towns.find(t => t.capital); Game._switchTo(Game.overworld, cap.pos); Game.enterTown(cap.pos); })(); true`);
+  const dr = await js(`(() => { const L = Game.level, R = Roofs.of(L);
+      // a building with an inner door between two rooms, and a front door to the street from one of them
+      for (const ik in R.doors) { if (R.outside[ik] || R.doors[ik].length < 2) continue; const [a, b] = R.doors[ik];
+        const fk = Object.keys(R.doors).find(k => R.outside[k] && R.doors[k].length === 1 && (R.doors[k][0] === a || R.doors[k][0] === b)); if (!fk) continue;
+        const front = R.doors[fk][0], back = front === a ? b : a; const [fx, fy] = fk.split(',').map(Number);
+        const out = ROT.DIRS[4].map(d => [fx + d[0], fy + d[1]]).find(p => { const k = p.join(), c = L.cells[k]; return c && c.passable && R.room[k] === undefined && !R.doors[k]; });
+        const inside = Object.keys(R.room).find(k => R.room[k] === front && L.cells[k].passable);
+        const backCell = Object.keys(R.room).find(k => R.room[k] === back);
+        if (out && inside && backCell) return JSON.stringify({ fk, ik, out, inside, backCell }); }
+      return null; })()`);
+  if (!dr) { check(false, 'found a house with a front door and an inner door'); } else {
+    const D = JSON.parse(dr);
+    check(await js(`(() => { const L = Game.level; L.doorsOpen = {}; Game.player._x = ${D.out[0]}; Game.player._y = ${D.out[1]}; Game.render(); const c = Roofs.cover(L, '${D.fk}', Game._roofOpen);
+        return !!c && c.ch === '+' && !!Roofs.cover(L, '${D.inside}', Game._roofOpen); })()`), 'doors show on the roof (+ when shut)');
+    const fdx = +D.fk.split(',')[0] - D.out[0], fdy = +D.fk.split(',')[1] - D.out[1];
+    const KEYN = { '0,-1': 'ArrowUp', '1,0': 'ArrowRight', '0,1': 'ArrowDown', '-1,0': 'ArrowLeft' }[fdx + ',' + fdy];
+    await js(`(() => { const L = Game.level; Game.player.stopTravel(); Game.player._x = ${D.out[0]}; Game.player._y = ${D.out[1]}; const b = Game.beingAt(${D.fk.split(',')[0]}, ${D.fk.split(',')[1]}); if (b) { b._x = -5; b._y = -5; } Game.render(); })(); true`);
+    await key(KEYN); await new Promise(r => setTimeout(r, 300));
+    check(await js(`(() => { const L = Game.level; const opened = Roofs.isOpen(L, '${D.fk}'); Game.player._x = ${D.out[0]}; Game.player._y = ${D.out[1]}; Game.render();
+        return opened && !Roofs.cover(L, '${D.inside}', Game._roofOpen) && !!Roofs.cover(L, '${D.backCell}', Game._roofOpen); })()`), 'walking through a door opens it; from the street you see into the room behind an open door, not further');
+    check(await js(`(() => { const L = Game.level; Roofs.setDoor(L, '${D.ik}', true); const [x, y] = '${D.inside}'.split(',').map(Number); Game.player._x = x; Game.player._y = y; Game.render();
+        const seeAll = !Roofs.cover(L, '${D.backCell}', Game._roofOpen); Roofs.setDoor(L, '${D.ik}', false); Roofs.setDoor(L, '${D.fk}', false); Game.render();
+        return seeAll && !!Roofs.cover(L, '${D.backCell}', Game._roofOpen) && Game._look('${D.ik}').ch !== "'"; })()`), 'with the inner doors open you see through the house; shut, the next room is roofed again');
+    check(await js(`(() => { const L = Game.level; L.doorsOpen = {}; Roofs.setDoor(L, '${D.fk}', true); Game.player._x = ${D.out[0]}; Game.player._y = ${D.out[1]}; const m = Roofs.toggleNear(L, ${D.out[0]}, ${D.out[1]}); const shut = !Roofs.isOpen(L, '${D.fk}'); Roofs.toggleNear(L, ${D.out[0]}, ${D.out[1]}); return /shut/.test(m) && shut && Roofs.isOpen(L, '${D.fk}'); })()`), 'C shuts and opens the door next to you');
+    await js(`Game.setZoom(7); Game.render(); true`);
+    await shot('looks-doors.png');
+  }
+  await js(`Game._switchTo(Game.overworld, Game.overworld.start); true`);
+}
+
+// Saving and loading (src/systems/Save.js): round trips in a town, a dungeon and a wild square, the
+// menu's Continue / Save / Load buttons, the autosave. Saves go to a temp folder of the selftest's own.
+async function saveChecks(js, key, click, check, shot) {
+  const q = async (code) => {
+    const r = await js(`(async () => { try { return await (${code}); } catch (e) { return 'ERR ' + e.message + ' @ ' + String(e.stack).split('\\n')[1]; } })()`);
+    if (typeof r === 'string' && r.startsWith('ERR')) { console.log(r); return false; }
+    return r;
+  };
+  check(await q(`typeof window.saveFiles === 'object' && Save.available()`), 'the page can reach the save folder (preload.js)');
+  await q(`(async () => { for (const s of await Save.list()) await Save.remove(s.name); return true; })()`);
+  await js(`InventoryUI.closeShop(); InventoryUI.closeChest(); InventoryUI.toggle(false); Dialogue.close(); if (Dev.on) Dev.set(false);
+    Game.newWorld(); Menu.close(); Game.player.satiation = 100; Game.player.fatigue = 0; true`);
+  // A state to remember: a town, gold, time passed, a chest with something in it, a townsperson's opinion of you.
+  const before = await q(`(() => { Game.enterTown(Game.overworld.town); const L = Game.level; Game.passTime(600);
+    Game.player.inventory.add('gold', 123); Game.player.stats.hp = Math.max(1, Game.player.stats.hp - 3);
+    const px = Game.player.getX(), py = Game.player.getY(); const ck = Object.keys(L.cells).find(k => { const [x, y] = k.split(',').map(Number); return L.cells[k].passable && !L.chests[k] && Math.max(Math.abs(x - px), Math.abs(y - py)) > 30; }); L.chests[ck] = new Container('Test chest', 4, 2); L.chests[ck].add('potion_heal', 2);
+    const v = L.beings.find(b => b.opinions); v.opinions.player = 42;
+    window._saveTest = { ck, vid: v.id };
+    return JSON.stringify({ day: Clock.text(), x: Game.player.getX(), y: Game.player.getY(), town: L.townName, gold: Game.player.inventory.count('gold'), hp: Game.player.stats.hp,
+      people: Object.keys(Social.people).length, mem: Object.keys(Game.overworld.memory).length, seed: Game.overworld.seed, beings: L.beings.length, minutes: Clock.minutes }); })()`);
+  await q(`(() => { const T = Economy.towns; Economy.route(T[0], T[1]); return true; })()`); // (a route cached before saving)
+  const t0 = Date.now();
+  const meta = await q(`Save.save(1).then(m => JSON.stringify(m))`);
+  const ms = Date.now() - t0;
+  const listed = await q(`Save.list().then(l => JSON.stringify(l.map(s => [s.name, s.bytes])))`);
+  console.log(`  save: ${ms} ms, ${listed}`);
+  check(!!meta && /slot1/.test(String(listed)), `Save game writes slot 1 to the save folder (${ms} ms)`);
+  // Change things, then load: everything is back as it was.
+  await q(`(() => { Game.passTime(300); Game.player.inventory.remove('gold', 50); Game._switchTo(Game.overworld, Game.overworld.start); return true; })()`);
+  const tl = Date.now();
+  check(await q(`Save.load('slot1')`), 'Load game reads it back');
+  console.log(`  load: ${Date.now() - tl} ms`);
+  const after = await q(`(() => { const L = Game.level; return JSON.stringify({ day: Clock.text(), x: Game.player.getX(), y: Game.player.getY(), town: L.townName, gold: Game.player.inventory.count('gold'), hp: Game.player.stats.hp,
+      people: Object.keys(Social.people).length, mem: Object.keys(Game.overworld.memory).length, seed: Game.overworld.seed, beings: L.beings.length, minutes: Clock.minutes }); })()`);
+  check(before === after, `after loading, you're where you saved, with the same gold, HP, time, people and map knowledge (${after})`);
+  check(await q(`(() => { const L = Game.level, c = L.chests[_saveTest.ck];
+    return Game.player instanceof Player && c instanceof Container && c.count('potion_heal') === 2 && typeof c.add === 'function'; })()`), 'chests come back as chests, with what was in them');
+  check(await q(`(() => { const L = Game.level, v = L.beings.find(b => b.id === _saveTest.vid);
+    return !!v && v.opinions.player === 42 && Social.people[v.id] === v && v.level === L && L.poi === Game.poiAt(L.worldPos[0], L.worldPos[1]) && L.poi.level === L; })()`),
+    'townsfolk keep their opinion of you, and everything still points at the same objects (person, level, town)');
+  check(await q(`(() => { const lost = Object.keys(Save.lostFunctions || {}).filter(k => k !== 'info' && k !== 'isCont'); return lost.length ? lost.join() : true; })()`) === true,
+    'nothing the game needs was a function left out of the save (only the world maker\'s tectonics helpers are)');
+  check(await q(`(() => { const T = Economy.towns, r = Economy.route(T[0], T[1]); Game.passTime(120); return Array.isArray(r) && r.length > 1; })()`),
+    'after loading, caravan routes between towns still work and time can pass');
+  check(await q(`(() => { const c = Object.values(Game.overworld.cells)[0]; return Game.overworld.cells !== null && Tiles[c.type] !== undefined && Economy.overworld === Game.overworld && Wilds.ow === Game.overworld; })()`),
+    'the world map and the systems that use it are the loaded world');
+  // The game runs on: turns pass and the townsfolk move.
+  const moved = await q(`(async () => { const x = Game.player.getX(), y = Game.player.getY(), m = Clock.minutes; Game.player.travelTo(Game.level.start[0], Game.level.start[1]);
+    for (const k of ['.', '.', '.']) { window.dispatchEvent(new KeyboardEvent('keydown', { key: k, cancelable: true })); await new Promise(r => setTimeout(r, 60)); }
+    return Clock.minutes > m; })()`);
+  check(moved, 'after loading, your turns pass (the engine and the keys work)');
+
+  // A dungeon: monsters keep their places and HP; stairs still work.
+  const dun = await q(`(() => { Game._switchTo(Game.overworld, Game.overworld.entrance); Game.enterDungeon(); Game.takeStairs(1); const L = Game.level;
+    const m = L.beings.find(b => b.hostile && b.isAlive()); if (m) m.stats.hp = 1;
+    return JSON.stringify({ depth: L.depth, n: L.beings.length, hp: L.beings.map(b => b.stats ? b.stats.hp : 0).join(), mem: Object.keys(L.memory).length, x: Game.player.getX(), y: Game.player.getY() }); })()`);
+  await q(`Save.save(2)`);
+  await q(`(() => { Game.newWorld(); return true; })()`);
+  await q(`Save.load('slot2')`);
+  const dun2 = await q(`(() => { const L = Game.level; return JSON.stringify({ depth: L.depth, n: L.beings.length, hp: L.beings.map(b => b.stats ? b.stats.hp : 0).join(), mem: Object.keys(L.memory).length, x: Game.player.getX(), y: Game.player.getY() }); })()`);
+  check(dun === dun2, `a dungeon level comes back with its monsters, their HP and what you've seen of it (${dun2})`);
+  check(await q(`(() => { const L = Game.level, poi = L.dungeon; return poi.levels[L.depth - 1] === L && L.beings.every(b => b.level === undefined || b.level === L) && !!L.scheduler; })()`), 'its monsters belong to it and take turns');
+  check(await q(`(() => { Game.takeStairs(-1); const ok = Game.level.depth === 1; Game.takeStairs(1); return ok && Game.level.depth === 2; })()`), 'the stairs still lead to the same levels');
+
+  // A wild square: not saved as a map, made again from the world's seed; what you left there stays.
+  const wild = await q(`(() => { Game._switchTo(Game.overworld, Game.overworld.start); const s = Game.overworld.start; Wilds.enter(s[0], s[1]); const L = Game.level;
+    const k = Game.player.getX() + ',' + Game.player.getY(); L.chests[k] = new Container('Dropped', 4, 2); L.chests[k].add('ruby', 1);
+    return JSON.stringify({ wp: L.worldPos, k, kinds: Object.keys(L.cells).slice(0, 4000).map(c => L.cells[c].type).join().length }); })()`);
+  await q(`Save.save('auto')`);
+  const size = await q(`Save.list().then(l => l.find(s => s.name === 'autosave').bytes)`);
+  await q(`(() => { Game.newWorld(); return true; })()`);
+  await q(`Save.load('autosave')`);
+  const wild2 = await q(`(() => { const L = Game.level; const k = Game.player.getX() + ',' + Game.player.getY();
+    return JSON.stringify({ wp: L.worldPos, k, kinds: Object.keys(L.cells).slice(0, 4000).map(c => L.cells[c].type).join().length }) + (L.wilds && L.chests[k] && L.chests[k].count('ruby') === 1 && Wilds.cache.get(L.worldPos.join()) === L ? '' : ' (no ruby)'); })()`);
+  check(wild === wild2, `on a wild square: the same ground is made again from the seed, and the chest you left is there (${wild2})`);
+  console.log(`  save file size: ${(size / 1e6).toFixed(1)} MB`);
+
+  // The menu: Continue on the main menu loads the newest save; Save game / Load game in the pause menu.
+  check(await q(`(async () => { Menu.open(); await new Promise(r => setTimeout(r, 200));
+    const vis = (id) => !document.getElementById(id).hidden;
+    const ok = vis('menu-save') && vis('menu-load') && !vis('menu-continue');
+    document.getElementById('menu-load').click(); await new Promise(r => setTimeout(r, 200));
+    const rows = [...document.querySelectorAll('#menu-saves .save-slot')].map(b => b.textContent);
+    Menu.close(); return ok && rows.length === 3 && /^Autosave/.test(rows[0]) ? true : JSON.stringify(rows); })()`), 'the pause menu has Save game and Load game; the load list shows the autosave and the slots');
+  check(await q(`(async () => { Game.running = false; Menu.open(); await new Promise(r => setTimeout(r, 200));
+    const shown = !document.getElementById('menu-continue').hidden && document.getElementById('menu-save').hidden;
+    document.getElementById('menu-continue').click(); await new Promise(r => setTimeout(r, 1500));
+    return shown && Game.running && !Menu.isOpen() && Game.level.wilds; })()`), 'the main menu has Continue, which loads the newest save');
+  check(await q(`(async () => { Save._last = 0; const m = await Save.autosave(false); return !!m && m.name === 'autosave' && /Autosaved/.test(document.getElementById('message').textContent + UI.lines.join(' ')); })()`),
+    'the autosave saves on its own once enough time has passed');
+  check(await q(`(async () => { const m = await Save.autosave(false); return m === null; })()`), 'and not again straight away');
+  await q(`(async () => { for (const s of await Save.list()) await Save.remove(s.name); return true; })()`);
+  await js(`Game._switchTo(Game.overworld, Game.overworld.start); true`);
+}
+
+// ---- Weather (src/game/Weather.js) ----
+async function weatherChecks(js, key, click, check, shot) {
+  const q = async (code) => {
+    const r = await js(`(async () => { try { return await (${code}); } catch (e) { return 'ERR ' + e.message + ' @ ' + String(e.stack).split('\\n')[1]; } })()`);
+    if (typeof r === 'string' && r.startsWith('ERR')) { console.log(r); return false; }
+    return r;
+  };
+  await js(`Weather.slows = true; InventoryUI.closeShop(); InventoryUI.closeChest(); InventoryUI.toggle(false); Menu.close(); if (Dev.on) Dev.set(false); if (!Game.running) Game.newWorld(); Game._switchTo(Game.overworld, Game.overworld.start); Game.setZoom(5); Game.player.satiation = 100; Game.player.fatigue = 0; true`);
+  console.log('  ' + await q(`(() => { const W = Weather; const N = W.GW * W.GH; const cnt = {}; for (let i = 0; i < N; i++) { const k = W.KINDS[W.K[i]]; cnt[k] = (cnt[k] || 0) + 1; }
+    const sp = Array.from(W.U).map((u, i) => Math.hypot(u, W.V[i])).sort((a, b) => a - b);
+    return JSON.stringify({ grid: W.GW + 'x' + W.GH, systems: W.systems.length, kinds: cnt, knots: [sp[N >> 2], sp[N >> 1], sp[(N * 3) >> 2]].map(v => +v.toFixed(1)), here: W.text(W.here()) }); })()`));
+  if (process.argv.includes('--weather-dump')) {
+    // The fields at midsummer and midwinter in the north, for plotting.
+    const dump = await q(`(() => { const W = Weather, out = { GW: W.GW, GH: W.GH, land: Array.from(W.land), elev: Array.from(W.elev) };
+      for (const [name, ph] of [['summer', 0.25], ['winter', 0.75]]) { W._climate(ph); out[name] = { U: Array.from(W.U), V: Array.from(W.V), M: Array.from(W.M), R: Array.from(W.R), T: Array.from(W.T), P: Array.from(W.P) }; }
+      W._day = null; W._climateFor(Clock.minutes); out.now = { C: Array.from(W.C), K: Array.from(W.K), snow: Array.from(W.snow) }; return JSON.stringify(out); })()`);
+    fs.mkdirSync(path.join(__dirname, 'selftest-output'), { recursive: true });
+    fs.writeFileSync(path.join(__dirname, 'selftest-output', 'weather-fields.json'), dump);
+  }
+  check(await q(`Weather.GW === 160 && Weather.GH === 50 && Weather.systems.length > 20 && Weather.snow.length === 8000`), 'the weather runs on a 160 x 50 grid over the world, with weather systems on the move');
+  // Prevailing winds by latitude, over the open sea (averaged over the year).
+  check(await q(`(() => { const W = Weather, acc = { trades: [0, 0], wester: [0, 0] };
+      for (const ph of [0, 0.25, 0.5, 0.75]) { W._climate(ph); for (let i = 0; i < W.GW * W.GH; i++) { if (W.land[i] > 0.1) continue; const a = Math.abs(W.lat(Math.floor(i / W.GW)));
+        if (a > 0.08 && a < 0.22) { acc.trades[0] += W.U[i]; acc.trades[1]++; } if (a > 0.42 && a < 0.55) { acc.wester[0] += W.U[i]; acc.wester[1]++; } } }
+      W._day = null; W._climateFor(Clock.minutes); console.log('trades', acc.trades[0] / acc.trades[1], 'westerlies', acc.wester[0] / acc.wester[1]);
+      return acc.trades[0] / acc.trades[1] < -2 && acc.wester[0] / acc.wester[1] > 2; })()`), 'prevailing winds: easterly trade winds in the tropics, westerlies in the middle latitudes');
+  // Winds circle the oceans: clockwise round the northern ocean highs, anticlockwise round the southern ones.
+  check(await q(`(() => { const W = Weather, GW = W.GW; let n = 0, s = 0, nn = 0, sn = 0;
+      for (const ph of [0, 0.25, 0.5, 0.75]) { W._climate(ph);
+        for (let y = 1; y < W.GH - 1; y++) for (let x = 1; x < GW - 1; x++) { const i = y * GW + x; if (W.landS[i] > 0.3) continue; const la = W.lat(y); if (Math.abs(la) < 0.18 || Math.abs(la) > 0.45) continue;
+          const curl = (W.V[i + 1] - W.V[i - 1]) / 2 - (W.U[i + GW] - W.U[i - GW]) / 2; if (la > 0) { n += curl; nn++; } else { s += curl; sn++; } } }
+      W._day = null; W._climateFor(Clock.minutes); console.log('ocean curl north', n / nn, 'south', s / sn); return nn > 20 && sn > 20 && n / nn > 0 && s / sn < 0; })()`), 'winds circle the oceans: clockwise in the north, anticlockwise in the south');
+  // Seasons: some winds keep their direction all year, others flip (monsoons).
+  check(await q(`(() => { const W = Weather, N = W.GW * W.GH; W._climate(0.25); const su = Float32Array.from(W.U), sv = Float32Array.from(W.V); W._climate(0.75);
+      let flip = 0, steady = 0, all = 0; for (let i = 0; i < N; i++) { const a = Math.hypot(su[i], sv[i]), b = Math.hypot(W.U[i], W.V[i]); if (a < 4 || b < 4) continue; all++;
+        const cos = (su[i] * W.U[i] + sv[i] * W.V[i]) / a / b; if (cos < -0.5) flip++; else if (cos > 0.85) steady++; }
+      W._day = null; W._climateFor(Clock.minutes); console.log('steady', steady, 'flip', flip, 'of', all); return steady > all * 0.3 && flip > all * 0.04; })()`), 'some winds blow the same way all year, others reverse between summer and winter (monsoons)');
+  check(await q(`(() => { const W = Weather; const mid = (ph, north) => { W._climate(ph); let t = 0, n = 0; for (let i = 0; i < W.GW * W.GH; i++) { const la = W.lat(Math.floor(i / W.GW)); if (W.land[i] > 0.5 && (north ? la > 0.35 && la < 0.6 : la < -0.35 && la > -0.6)) { t += W.T[i]; n++; } } return t / n; };
+      const ns = mid(0.25, true), nw = mid(0.75, true), ss = mid(0.25, false), sw = mid(0.75, false); W._day = null; W._climateFor(Clock.minutes);
+      console.log('north summer/winter', ns.toFixed(1), nw.toFixed(1), 'south', ss.toFixed(1), sw.toFixed(1)); return ns > nw + 8 && sw > ss + 8 && Clock.YEAR > 0; })()`), 'seasons: the north is warm while the south is cold, and the other way round half a year later');
+  // Rain on the hills: wet windward slopes, a dry rain shadow behind.
+  check(await q(`(() => { const W = Weather, GW = W.GW; let wind = 0, wn = 0, lee = 0, ln = 0, flat = 0, fn = 0;
+      for (const ph of [0, 0.25, 0.5, 0.75]) { W._climate(ph);
+        for (let i = 0; i < GW * W.GH; i++) { if (W.land[i] < 0.9) continue; const x = i % GW, y = (i - x) / GW, sp = Math.hypot(W.U[i], W.V[i]); if (sp < 5) continue;
+          const ux = Math.round(W.U[i] / sp * 2), uy = Math.round(W.V[i] / sp * 2); const up = W._idx(x - ux, y - uy), dn = W._idx(x + ux, y + uy);
+          if (W.elev[i] > 1 && W.land[up] > 0.9 && W.land[dn] > 0.9 && W.elev[up] < 0.7 && W.elev[dn] < 0.7) { wind += W.R[up] + W.R[i]; wn++; lee += W.M[dn]; ln++; flat += W.M[up]; fn++; } } }
+      W._day = null; W._climateFor(Clock.minutes); console.log('mountain rain', (wind / wn).toFixed(3), 'moisture before', (flat / fn).toFixed(3), 'after', (lee / ln).toFixed(3), wn);
+      return wn > 10 && lee / ln < flat / fn * 0.85; })()`), 'moist air rains out going over mountains: drier land in their lee (rain shadow)');
+  check(await q(`(() => { const W = Weather, GW = W.GW; let r = 0, rn = 0, f = 0, fn = 0; for (let i = 0; i < GW * W.GH; i++) { if (W.land[i] < 0.9) continue; const x = i % GW, y = (i - x) / GW, sp = Math.hypot(W.U[i], W.V[i]); if (sp < 4) continue;
+        const up = W._idx(x - W.U[i] / sp, y - W.V[i] / sp), rise = W.elev[i] - W.elev[up]; if (rise > 0.25) { r += W.R[i]; rn++; } else if (Math.abs(rise) < 0.05 && W.elev[i] < 0.5) { f += W.R[i]; fn++; } }
+      console.log('rain where the wind climbs', (r / rn).toFixed(3), 'on the flat', (f / fn).toFixed(3)); return rn > 10 && r / rn > (f / fn) * 1.5; })()`), 'where the wind is pushed up hills and mountains it rains more than on the flat');
+  // A year of weather: every kind happens, snow lies in the winter and melts in the summer.
+  const year = await q(`(() => { const W = Weather, seen = {}, cold = [], N = W.GW * W.GH; const h0 = W._hour; let t0 = performance.now();
+      for (let i = 0; i < N; i++) if (W.land[i] > 0.8 && W.lat(Math.floor(i / W.GW)) > 0.55 && W.lat(Math.floor(i / W.GW)) < 0.7) cold.push(i);
+      const snowAt = () => cold.reduce((a, i) => a + W.snow[i], 0) / cold.length; const series = {};
+      for (let h = 1; h <= Clock.YEAR * 24; h++) { W._hourly(h0 + h); if (h % 12 === 0) for (let i = 0; i < N; i += 7) seen[W.KINDS[W.K[i]]] = (seen[W.KINDS[W.K[i]]] || 0) + 1;
+        const ph = W.phase((h0 + h) * 60); if (h % 24 === 0) { const k = Math.floor(ph * 8); series[k] = (series[k] || []).concat([snowAt()]); } }
+      W._hour = h0 + Clock.YEAR * 24; W._fields(W._hour); const avg = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+      return JSON.stringify({ ms: Math.round(performance.now() - t0), seen, lateSummer: avg(series[2] || [0]), lateWinter: avg(series[7] || [0]), sys: W.systems.length }); })()`);
+  console.log('  a year: ' + year);
+  const y = JSON.parse(year || '{}');
+  check(y.seen && ['clear', 'cloudy', 'rain', 'storm', 'snow', 'dust'].every(k => y.seen[k] > 0), 'over a year there is clear sky, overcast, rain, thunderstorms, snow and dust storms');
+  check(y.lateWinter > y.lateSummer + 3, `snow piles up in winter and melts in summer (high north: ${(y.lateWinter || 0).toFixed(1)} cm late winter, ${(y.lateSummer || 0).toFixed(1)} cm late summer)`);
+  check(y.sys > 20 && y.ms < 20000, `a year of hourly weather takes ${y.ms} ms`);
+  // Systems drift with the wind.
+  check(await q(`(() => { const W = Weather, s = W.systems.find(s => s.age < s.life - 30 && Math.hypot(W.U[W._idx(s.x, s.y)], W.V[W._idx(s.x, s.y)]) > 6); if (!s) return false; const x = s.x, y = s.y, i = W._idx(x, y), u = W.U[i], v = W.V[i];
+      W._hourly(W._hour + 1); W._hour++; const dx = s.x - x, dy = s.y - y; return (dx * u + dy * v) > 0; })()`), 'weather systems move with the wind');
+  // Travel time.
+  const force = (kind, i) => `(() => { const W = Weather, p = Game.player, g = W._idx(p.getX() / W.G, p.getY() / W.G); W.K[g] = W.KINDS.indexOf('${kind}'); W.I[g] = ${i}; W.snow[g] = 0; return true; })()`;
+  check(await q(`(() => { const p = Game.player, out = {}; for (const k of ['clear', 'cloudy', 'rain', 'storm', 'snow', 'dust']) { ${force('KIND', 0.8).replace('${kind}', '').replace("'KIND'", 'k')}; out[k] = Weather.travelFactor(p.getX(), p.getY(), false); }
+      console.log(JSON.stringify(out)); return out.clear === 1 && out.cloudy === 1 && ['rain', 'storm', 'snow', 'dust'].every(k => out[k] > 1.2) && out.storm > out.rain; })()`), 'rain, storms, snow and dust storms all slow travel on the world map');
+  // A real step on the world map takes longer in a storm.
+  const step = async (kind) => q(`(async () => { InventoryUI.toggle(false); Menu.close(); const ow = Game.overworld, p = Game.player; Game._switchTo(ow, ow.start);
+      let at = null; for (const k in ow.cells) { const [x, y] = k.split(',').map(Number); const c = ow.cells[k], e = ow.cells[(x + 1) + ',' + y]; if (c.type === 'plain' && !c.road && e && e.type === 'plain' && !e.road && !Game.poiAt(x, y) && !Game.poiAt(x + 1, y) && !Game.beingAt(x + 1, y)) { at = [x, y]; break; } }
+      Game._switchTo(ow, at); ${force(kind, 0.8)}; const g = Weather._idx((at[0] + 1) / Weather.G, at[1] / Weather.G); Weather.K[g] = Weather.KINDS.indexOf('${kind}'); Weather.I[g] = 0.8; Weather.snow[g] = 0;
+      const m0 = Clock.minutes, h0 = Weather._hour; Weather._hour = 1e9; window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }));
+      await new Promise(r => setTimeout(r, 200)); Weather._hour = Math.floor(Clock.minutes / 60); return Game.player.getX() === at[0] + 1 ? Clock.minutes - m0 : -1; })()`);
+  const tClear = await step('clear'), tStorm = await step('storm');
+  check(tClear > 0 && tStorm > tClear * 1.3, `a step across grassland takes ${tClear} min in clear weather, ${tStorm} min in a thunderstorm`);
+  // Sailing: the wind where you are, its strength and your heading.
+  check(await q(`(() => { const V = Vehicles; const tailS = V.windEffect(V.WIND.tail, 25), tailW = V.windEffect(V.WIND.tail, 8), headS = V.windEffect(V.WIND.head, 25), headW = V.windEffect(V.WIND.head, 8), calm = V.windEffect(V.WIND.beam, 1), fair = V.windEffect(V.WIND.beam, 14);
+      return tailS < tailW && headS > headW && calm > fair * 1.4 && tailS < 1 && headS > 1.5; })()`), 'a strong wind speeds a ship running before it and slows one beating into it; a calm slows every heading');
+  check(await q(`(() => { const p = Game.player, w = Weather.at(p.getX(), p.getY()); Weather.syncWind(); return Vehicles.wind === w.dir && Vehicles.windKnots === Math.round(w.kn); })()`), "your ship's wind is the wind where you are on the map");
+  check(await q(`(() => { const W = Weather; const ow = Game.overworld; let a = null, b = null; for (let i = 0; i < W.GW * W.GH && !(a !== null && b !== null); i++) { if (W.land[i] > 0) continue; const sp = Math.hypot(W.U[i], W.V[i]); if (sp < 8) continue; const d = W.dirOf(W.U[i], W.V[i]); if (a === null) a = [i, d]; else if (d !== a[1] && Math.abs(d - a[1]) !== 4) b = [i, d]; }
+      return a && b && a[1] !== b[1]; })()`), 'the wind blows different ways in different parts of the sea');
+  check(await q(`(() => { const V = Vehicles, s = V.newShip('cog'); for (let i = 0; i < 10; i++) V.hire(s, V.newHand('sailor', 5)); V.windKnots = 20; const tail = V.shipMinutes(s, V.wind), head = V.shipMinutes(s, (V.wind + 4) % 8); V.windKnots = 2; const calm = V.shipMinutes(s, V.wind);
+      s.crew.slice().forEach(k => V.dismiss(s, k)); V.outfits.splice(V.outfits.indexOf(s), 1); Weather.syncWind(); console.log('cog: tail', tail, 'head', head, 'calm', calm); return tail < head && calm > tail; })()`), 'a cog sails fastest with the wind behind it, slowest into it, and slowly in a calm');
+  // Ground level: the same slowdown.
+  check(await q(`(() => { const ow = Game.overworld; const t = ow.towns ? null : null; let sq = null; for (const k in ow.cells) { const [x, y] = k.split(',').map(Number); if (ow.cells[k].type === 'plain' && !Game.poiAt(x, y) && !ow.cells[k].road) { sq = [x, y]; break; } }
+      Game._switchTo(ow, sq); Wilds.go(sq[0], sq[1], () => Wilds.hub(sq[0], sq[1]), null); const W = Weather, g = W._idx(sq[0] / W.G, sq[1] / W.G); W.snow[g] = 0;
+      W.K[g] = 0; W.I[g] = 0; const a = Wilds.stepMinutes(null, [1, 0]); W.K[g] = W.KINDS.indexOf('dust'); W.I[g] = 1; const b = Wilds.stepMinutes(null, [1, 0]); return Game.level.wilds && b > a * 1.5; })()`), 'at ground level the weather slows your steps the same way');
+  // Drawing. Settlement map: snow lies on the ground (not on water), rain falls.
+  check(await q(`(() => { Clock.minutes += ((12 * 60 - Clock.minutes % 1440) + 1440) % 1440; Game._switchTo(Game.overworld, Game.overworld.start); Game.setZoom(5); Game.enterTown(Game.overworld.town); const L = Game.level, W = Weather, q = L.worldPos, g = W._idx(q[0] / W.G, q[1] / W.G);
+      W.snow[g] = 0; W.K[g] = 0; W.I[g] = 0; Game.render(); const clean = WeatherFX.snowAt(L); W.snow[g] = 40; W.K[g] = W.KINDS.indexOf('snow'); W.I[g] = 0.7; WeatherFX.changed(); Game.render();
+      const deep = WeatherFX.snowAt(L), m = WeatherFX.snowMask(L); let water = 0, waterSnow = 0, ground = 0; for (const k in L.cells) { const c = L.cells[k], [x, y] = k.split(',').map(Number); if (Tiles.blend(c.type) === 2) { water++; if (m[y * L.width + x]) waterSnow++; } else if (m[y * L.width + x]) ground++; }
+      const t = WeatherFX.snowTint('#204020', 1, 255), c = ROT.Color.fromString(t); return clean === 0 && deep === 1 && ground > 1000 && waterSnow === 0 && c[0] > 180 && WeatherFX.snowAt(Game.overworld) === 0; })()`), 'snow lies on the ground of a settlement map (and its roofs), not on water, and never on the world map');
+  check(await q(`(() => { Game.render(); const j = Game._bgJob; let lighter = 0, n = 0;
+      for (let i = 0; i < j.grp.length; i++) { if (j.grp[i] !== 1) continue; n++; if (j.rgb[i * 3] + j.rgb[i * 3 + 1] + j.rgb[i * 3 + 2] > 330) lighter++; }
+      console.log('snowy cells', lighter, 'of', n); return n > 50 && lighter > n * 0.3; })()`), 'up close the snowy ground is drawn white');
+  await shot('weather-town-snow.png');
+  check(await q(`(async () => { Game.setZoom(0); Game.render(); const cv = Game._farCanvas.getContext('2d'), d = cv.getImageData(0, 0, Game._farCanvas.width, Game._farCanvas.height).data; let w = 0; for (let i = 0; i < d.length; i += 4 * 13) if (d[i] > 150 && d[i + 1] > 150 && d[i + 2] > 150) w++;
+      const W = Weather, q = Game.level.worldPos, g = W._idx(q[0] / W.G, q[1] / W.G); W.snow[g] = 0; W.K[g] = 0; WeatherFX.changed(); Game.render(); const d2 = Game._farCanvas.getContext('2d').getImageData(0, 0, Game._farCanvas.width, Game._farCanvas.height).data; let w2 = 0; for (let i = 0; i < d2.length; i += 4 * 13) if (d2[i] > 150 && d2[i + 1] > 150 && d2[i + 2] > 150) w2++;
+      console.log('white pixels with snow', w, 'without', w2); return w > w2 * 3 && w > 200; })()`), 'zoomed all the way out the settlement is white with snow too, and melts back to its colours');
+  // Rain particles over the town up close; dim indoors.
+  check(await q(`(async () => { const W = Weather, q = Game.level.worldPos, g = W._idx(q[0] / W.G, q[1] / W.G); W.K[g] = W.KINDS.indexOf('rain'); W.I[g] = 0.9; WeatherFX.changed(); Game.setZoom(5); Game.render();
+      await new Promise(r => setTimeout(r, 600)); const n = WeatherFX._parts.length, v = WeatherFX._view; return n > 50 && v && !v.tiny && v.here.kind === 'rain' && !!WeatherFX._raf && !WeatherFX.el.hidden; })()`), 'rain falls over a settlement up close (animated)');
+  await shot('weather-town-rain.png');
+  check(await q(`(async () => { const W = Weather, q = Game.level.worldPos, g = W._idx(q[0] / W.G, q[1] / W.G); W.K[g] = W.KINDS.indexOf('storm'); W.I[g] = 1; WeatherFX.changed(); WeatherFX._nextBolt = 0; Game.render();
+      await new Promise(r => setTimeout(r, 300)); return WeatherFX._view.storms.length > 0 && WeatherFX._nextBolt > 0; })()`), 'thunderstorms flash with lightning');
+  await shot('weather-town-storm.png');
+  check(await q(`(async () => { const W = Weather, q = Game.level.worldPos, g = W._idx(q[0] / W.G, q[1] / W.G); W.K[g] = W.KINDS.indexOf('dust'); W.I[g] = 1; W.C[g] = 0; WeatherFX.changed(); Game.render();
+      await new Promise(r => setTimeout(r, 600)); return WeatherFX._parts.some(p => p.kind === 5) && !WeatherFX._parts.some(p => p.kind === 2); })()`), 'dust storms blow dust across the map');
+  await shot('weather-town-dust.png');
+  // Clouds only on the simplified (far) zooms.
+  check(await q(`(async () => { const W = Weather, q = Game.level.worldPos, g = W._idx(q[0] / W.G, q[1] / W.G); W.K[g] = W.KINDS.indexOf('rain'); W.I[g] = 0.6; W.C[g] = 0.9; WeatherFX.changed(); Game.setZoom(0); Game.render();
+      await new Promise(r => setTimeout(r, 100)); const st = WeatherFX.ctx.getImageData(0, 0, WeatherFX.el.width, WeatherFX.el.height).data; let a = 0; for (let i = 3; i < st.length; i += 4 * 7) if (st[i] > 40) a++;
+      const tinyParts = WeatherFX._parts.length; Game.setZoom(5); Game.render(); await new Promise(r => setTimeout(r, 50)); const v = WeatherFX._view;
+      return a > 100 && Game.setZoom && !v.tiny && tinyParts === 0; })()`), 'a settlement shows its clouds only on the far zooms, and no particles there');
+  await q(`(() => { Game.setZoom(0); Game.render(); return true; })()`); await shot('weather-town-clouds.png');
+  await q(`(() => { Game.setZoom(5); Game.leaveTown(); return true; })()`);
+  // World map: clouds on the far zooms only; up close what's falling.
+  check(await q(`(async () => { Game.overworld.fog = false; Game.setZoom(0); Game.render(); const cv = WeatherFX.el, d = WeatherFX.ctx.getImageData(0, 0, cv.width, cv.height).data; let a = 0, n = 0; for (let i = 3; i < d.length; i += 4 * 11) { n++; if (d[i] > 30) a++; }
+      Game.setZoom(1); Game.render(); const t1 = WeatherFX._view.tiny; Game.setZoom(2); Game.render(); const v2 = WeatherFX._view; Game.setZoom(0); Game.render();
+      return a / n > 0.03 && a / n < 0.8 && t1 && !v2.tiny && v2.ops.length === 1 && WeatherFX.FAINT > 0.1 && WeatherFX.FAINT < 0.5; })()`), 'the world map shows its clouds on the two far zooms, and faintly closer in so you can tell which squares have weather');
+  check(await q(`(() => { const ow = Game.overworld; Game._switchTo(ow, ow.start); Game.setZoom(5); Game.render(); const p = Game.player, cam = Game.camera(); let flat = 0, flatMarked = 0, trees = 0;
+      for (const k in Game.display._data) { const e = Game.display._data[k], x = e[0] + cam[0], y = e[1] + cam[1], c = ow.cells[x + ',' + y]; if (!c || !ow.memory[x + ',' + y] || Game.beingAt(x, y) || (x === p.getX() && y === p.getY())) continue;
+        if (Tiles.blend(c.type) && Game.FLAT[c.ch]) { flat++; if (e[2]) flatMarked++; } if (c.ch === '\u2663' || c.ch === '\u2660' || c.ch === '^' || c.ch === 'n') { if (e[2] === c.ch) trees++; } }
+      return flatMarked === 0 && (flat > 0 || trees > 0); })()`), 'flat ground (plains, sand, open water) is drawn as colour only; trees, hills and mountains keep their marks');
+  check(await q(`(() => { const ow = Game.overworld; const fog0 = ow.fog; ow.fog = true; Game.setZoom(4); Game.render(); Sight._calls = 0; const f = Sight.forPlayer; Sight.forPlayer = function () { Sight._calls++; return f.apply(Sight, arguments); };
+      const c = Game.camera(); for (let i = 1; i <= 5; i++) { Game.pan = { level: ow, x: Math.max(0, c[0] - i), y: c[1] }; Game.render(); } const during = Sight._calls; Game.pan = null; Game.render(); Sight.forPlayer = f; ow.fog = fog0; return during === 0 && Sight._calls === 1; })()`), "panning the map doesn't work out what you can see again (you haven't moved)");
+  await shot('weather-world-clouds.png');
+  check(await q(`(async () => { const W = Weather; let g = -1; for (let i = 0; i < W.GW * W.GH; i++) { const x = i % W.GW, y = Math.floor(i / W.GW); if (W.K[i] >= 2 && W.land[i] > 0.5 && x > 12 && y > 5 && x < W.GW - 12 && y < W.GH - 5) { g = i; break; } } if (g < 0) return false;
+      for (let dy = -3; dy <= 3; dy++) for (let dx = -6; dx <= 6; dx++) { const j = g + dy * W.GW + dx; W.K[j] = W.K[g]; W.I[j] = Math.max(0.6, W.I[g]); }
+      const x = (g % W.GW) * W.G + 2, y = Math.floor(g / W.GW) * W.G + 2; const ow = Game.overworld; Game.pan = { level: ow, x: Math.max(0, x - 40), y: Math.max(0, y - 12) }; Game.setZoom(5); Game.render();
+      await new Promise(r => setTimeout(r, 500)); const ok = WeatherFX._parts.length > 10 && !WeatherFX._view.tiny; if (!ok) return JSON.stringify({ k: W.KINDS[W.K[g]], i: W.I[g], n: WeatherFX._parts.length, raf: !!WeatherFX._raf, v: WeatherFX._view && { tiny: WeatherFX._view.tiny, anim: WeatherFX._view.animate, g0: WeatherFX._view.g0, gw: WeatherFX._view.gw, k: Array.from(WeatherFX._view.k || []).join('') }, cam: Game.camera(), level: Game.level === Game.overworld }); await new Promise(r => setTimeout(r, 200)); return ok; })()`).then(r => { if (r !== true) console.log('  ', r); return r === true; }), 'up close on the world map rain, snow or dust falls where the weather is');
+  await shot('weather-world-up-close.png');
+  await q(`(() => { Game.pan = null; Game.overworld.fog = true; Game.setZoom(5); Game.render(); return true; })()`);
+  // The weather is shown, and kept in saves.
+  check(await q(`(() => { UI.hud(); const c = document.querySelector('#hud .chip.weather'); return !!c && /kn|calm/.test(c.textContent) && /Spring|Summer|Autumn|Winter/.test(c.textContent); })()`), 'the status bar shows the weather, temperature, wind and season');
+  check(await q(`(() => { const s = Save.STATE.Weather; return s && ['systems', 'snow', '_hour', '_seed'].every(k => s.includes(k)) && Save.STATE.Vehicles.includes('windKnots'); })()`), 'the weather (systems, lying snow, its clock and random state) is part of a save');
+  if (await q(`Save.available()`)) {
+    const before = await q(`(() => { Weather.snow[123] = 17.5; return JSON.stringify({ n: Weather.systems.length, x: Weather.systems[0].x, seed: Weather._seed, k: Array.from(Weather.K).join('') }); })()`);
+    await q(`Save.save(3)`);
+    await q(`(() => { Weather.systems = []; Weather.snow[123] = 0; return true; })()`);
+    await q(`Save.load('slot3')`);
+    const after = await q(`(() => { Weather.ensure(); return JSON.stringify({ n: Weather.systems.length, x: Weather.systems[0].x, seed: Weather._seed, k: Array.from(Weather.K).join(''), snow: Weather.snow[123] }); })()`);
+    const a = JSON.parse(after || '{}'), b = JSON.parse(before || '{}');
+    check(a.n === b.n && a.x === b.x && a.seed === b.seed && a.snow === 17.5, 'after loading the weather systems and the snow on the ground are as they were');
+    await q(`Save.remove('slot3')`);
+  }
+  // Drawing the weather must not slow the map down.
+  const perf = await q(`(async () => { const ow = Game.overworld, out = {}; const time = (n) => { const t = performance.now(); for (let i = 0; i < n; i++) Game.render(); return (performance.now() - t) / n; };
+    for (const z of [0, 1, 2, 5]) { Game.setZoom(z); WeatherFX.on = false; time(2); const off = time(6); WeatherFX.on = true; time(2); const on = time(6); out['world z' + z] = [+off.toFixed(1), +on.toFixed(1)]; }
+    // Panning: the camera moves every render.
+    Game.setZoom(2); const pan = (on) => { WeatherFX.on = on; const t = performance.now(); for (let i = 0; i < 20; i++) { Game.pan = { level: ow, x: 100 + i * 3, y: 60 }; Game.render(); } return (performance.now() - t) / 20; };
+    pan(true); out['pan z2'] = [+pan(false).toFixed(1), +pan(true).toFixed(1)]; Game.pan = null; WeatherFX.on = true;
+    Game.enterTown(ow.town); for (const z of [0, 1, 5]) { Game.setZoom(z); WeatherFX.on = false; time(2); const off = time(5); WeatherFX.on = true; time(2); const on = time(5); out['town z' + z] = [+off.toFixed(1), +on.toFixed(1)]; }
+    Game.setZoom(5); Game.leaveTown(); return JSON.stringify(out); })()`);
+  console.log('  render ms [weather off, on]: ' + perf);
+  const pf = JSON.parse(perf || '{}');
+  check(Object.values(pf).length >= 8 && Object.values(pf).every(([off, on]) => on <= off * 1.25 + 3), 'drawing the weather adds next to nothing to a redraw, at every zoom and while panning');
+}
+
+// Screenshots of the weather as it comes (for the README / dev diary): --weather-only --weather-shots --shots.
+async function weatherShots(js, shot) {
+  const go = (code) => js(`(async () => { try { ${code} } catch (e) { return 'ERR ' + e.message; } })()`);
+  const noon = `Clock.minutes += ((12 * 60 - Clock.minutes % 1440) + 1440) % 1440; Game.passTime(0); Weather._fields(Weather._hour); WeatherFX.changed();`;
+  await go(`Game.newWorld(); Menu.close(); ${noon} Game.player.satiation = 100; Game.player.fatigue = 0; Game.overworld.fog = false; Game.pan = null; Game.setZoom(0); Game.render(); return true;`);
+  await shot('wx-1-world-clouds-zoom0.png');
+  // Zoom 1 over the busiest ocean.
+  await go(`const W = Weather; let best = 0, at = [320, 100]; for (let gy = 6; gy < W.GH - 6; gy += 2) for (let gx = 10; gx < W.GW - 10; gx += 4) { let c = 0; for (let y = -6; y <= 6; y++) for (let x = -10; x <= 10; x++) c += W.C[(gy + y) * W.GW + gx + x]; if (c > best) { best = c; at = [gx * 4, gy * 4]; } }
+    Game.setZoom(1); Game.pan = { level: Game.overworld, x: Math.round(at[0] - Game.view[0] / 2), y: Math.round(at[1] - Game.view[1] / 2) }; Game.render(); return true;`);
+  await shot('wx-2-world-clouds-zoom1.png');
+  // Up close on the world map in a real storm (or rain) over land.
+  const r = await go(`const W = Weather; let g = -1; for (const want of [3, 2, 4]) { for (let i = 0; i < W.GW * W.GH && g < 0; i++) { const x = i % W.GW, y = Math.floor(i / W.GW); if (W.K[i] === want && W.I[i] > 0.4 && W.land[i] > 0.6 && x > 12 && x < W.GW - 12 && y > 4 && y < W.GH - 4) g = i; } if (g >= 0) break; }
+    if (g < 0) return 'none'; const x = (g % W.GW) * 4 + 2, y = Math.floor(g / W.GW) * 4 + 2; Game.setZoom(4); Game.pan = { level: Game.overworld, x: Math.round(x - Game.view[0] / 2), y: Math.round(y - Game.view[1] / 2) }; Game.render(); await new Promise(r => setTimeout(r, 700)); return W.KINDS[W.K[g]];`);
+  console.log('  world up close: ' + r);
+  await shot('wx-3-world-up-close-' + r + '.png');
+  await go(`Game.pan = null; Game.overworld.fog = true; Game.setZoom(5); return true;`);
+  // A cold town with snow lying (snowing if it is).
+  const t = await go(`const W = Weather, ow = Game.overworld; let best = null; for (const t of ow.towns) { const g = W._idx(t.pos[0] / 4, t.pos[1] / 4); if (!best || W.snow[g] > best[1]) best = [t, W.snow[g], g]; }
+    if (!best || best[1] < 5) { const t = ow.towns.slice().sort((a, b) => W.T[W._idx(a.pos[0] / 4, a.pos[1] / 4)] - W.T[W._idx(b.pos[0] / 4, b.pos[1] / 4)])[0]; best = [t, 25, W._idx(t.pos[0] / 4, t.pos[1] / 4)]; W.snow[best[2]] = 25; }
+    Game._switchTo(ow, best[0].pos); Game.enterTown(best[0].pos); Game.setZoom(5); Game.render(); await new Promise(r => setTimeout(r, 700)); return best[0].name + ' ' + W.KINDS[W.K[best[2]]] + ' ' + Math.round(W.snow[best[2]]) + 'cm ' + Math.round(W.T[best[2]]) + 'C';`);
+  console.log('  snowy town: ' + t);
+  await shot('wx-4-town-snow.png');
+  await go(`Game.setZoom(1); Game.render(); return true;`); await shot('wx-5-town-snow-zoom1-clouds.png');
+  await go(`Game.setZoom(5); Game.leaveTown(); return true;`);
+  // A warm town in the rain (made to rain if it isn't), then a thunderstorm.
+  const w = await go(`const W = Weather, ow = Game.overworld; const t = ow.towns.slice().sort((a, b) => W.T[W._idx(b.pos[0] / 4, b.pos[1] / 4)] - W.T[W._idx(a.pos[0] / 4, a.pos[1] / 4)])[0]; const g = W._idx(t.pos[0] / 4, t.pos[1] / 4);
+    W.K[g] = 2; W.I[g] = 0.8; W.C[g] = 0.9; W.snow[g] = 0; Game._switchTo(ow, t.pos); Game.enterTown(t.pos); Game.setZoom(5); WeatherFX.changed(); Game.render(); await new Promise(r => setTimeout(r, 700)); window._wt = g; return t.name + ' ' + Math.round(W.T[g]) + 'C';`);
+  console.log('  rainy town: ' + w);
+  await shot('wx-6-town-rain.png');
+  await go(`const W = Weather, g = window._wt; W.K[g] = 3; W.I[g] = 1; WeatherFX.changed(); WeatherFX._nextBolt = 0; Game.render(); await new Promise(r => setTimeout(r, 120)); return true;`);
+  await shot('wx-7-town-thunderstorm.png');
+  await go(`Game.leaveTown(); return true;`);
+  // A dust storm at ground level in a desert.
+  const d = await go(`const W = Weather, ow = Game.overworld; let sq = null; for (const k in ow.cells) { const c = ow.cells[k], [x, y] = k.split(',').map(Number); if ((c.type === 'desert' || c.type === 'erg') && !Game.poiAt(x, y)) { const g = W._idx(x / 4, y / 4); if (W.dust[g] > 0.7) { sq = [x, y, g]; break; } } }
+    if (!sq) return 'no desert'; W.K[sq[2]] = 5; W.I[sq[2]] = 0.9; W.C[sq[2]] = 0.1; W.snow[sq[2]] = 0; Game._switchTo(ow, [sq[0], sq[1]]); Wilds.go(sq[0], sq[1], () => Wilds.hub(sq[0], sq[1]), null); Game.setZoom(5); WeatherFX.changed(); Game.render(); await new Promise(r => setTimeout(r, 700)); return 'ok';`);
+  console.log('  dust: ' + d);
+  await shot('wx-8-desert-dust-storm.png');
+}
+
+// Where the time goes when the world map is panned (middle-drag): each piece timed per redraw, paint included.
+async function panProfile(js) {
+  const out = await js(`(async () => { try {
+    const T = {}, wrap = (obj, name, label) => { const f = obj[name]; obj[name] = function () { const t = performance.now(); try { return f.apply(this, arguments); } finally { const d = performance.now() - t; (T[label] = T[label] || [0, 0]); T[label][0] += d; T[label][1]++; } }; return () => { obj[name] = f; }; };
+    const un = [wrap(Sight, 'forPlayer', 'sight (fog of war)'), wrap(Game, '_farBase', 'far picture'), wrap(Game, '_paintBackgrounds', 'smooth backgrounds'), wrap(UI, 'hud', 'status bar'), wrap(MapUI, 'afterRender', 'place names'),
+      wrap(WeatherFX, 'afterRender', 'weather'), wrap(Terrain, 'shade', 'terrain shade'), wrap(Vehicles, 'draw', 'vehicles'), wrap(Estate, 'draw', 'estate')];
+    const ow = Game.overworld, res = {};
+    Game._switchTo(ow, ow.start);
+    for (const k in ow.cells) { const c = ow.cells[k]; ow.memory[k] = { ch: c.ch, fg: c.fg, bg: c.bg }; } // a well-travelled world: everything remembered
+    for (const z of [0, 1, 2, 3, 4, 5, 6, 8]) {
+      Game.setZoom(z); Game.render(); Game.display._tick();
+      for (const k in T) delete T[k];
+      const n = 20; let rt = 0, pt = 0; const c0 = Game.camera();
+      for (let i = 0; i < n; i++) {
+        Game.pan = { level: ow, x: 200 + i, y: 60 + (i % 3) };
+        let t = performance.now(); Game.render(); rt += performance.now() - t;
+        t = performance.now(); Game.display._tick(); pt += performance.now() - t;
+      }
+      const parts = {}; for (const k in T) parts[k] = +(T[k][0] / n).toFixed(2);
+      res['zoom ' + z + ' (' + Game.view.join('x') + ')'] = { render: +(rt / n).toFixed(1), paint: +(pt / n).toFixed(1), parts };
+    }
+    un.forEach(f => f()); Game.pan = null; Game.setZoom(5);
+    return JSON.stringify(res, null, 1);
+  } catch (e) { return 'ERR ' + e.stack; } })()`);
+  console.log(out);
+}
+
+// Screenshots of the latest looks for the changelog: --weather-only --diary-shots --shots.
+async function diaryShots(js, shot) {
+  const go = (code) => js(`(async () => { try { ${code} } catch (e) { return 'ERR ' + e.message; } })()`);
+  const noon = `Clock.minutes += ((12 * 60 - Clock.minutes % 1440) + 1440) % 1440; Game.passTime(0);`;
+  await go(`Game.newWorld(); Menu.close(); ${noon} Game.player.satiation = 100; Game.player.fatigue = 0; WeatherFX.on = false; return true;`);
+  // A coast with a trench offshore, hills shaded, zoom 3.
+  await go(`const ow = Game.overworld; ow.fog = false; let at = null; for (const k in ow.cells) { if (ow.cells[k].sea === 'trench') { at = k.split(',').map(Number); break; } }
+    Game.setZoom(3); Game.pan = { level: ow, x: Math.round(at[0] - Game.view[0] * 0.6), y: Math.round(at[1] - Game.view[1] / 2) }; Game.render(); return true;`);
+  await shot('d1-world-coast-trench-relief.png');
+  await go(`Game.pan = null; Game.setZoom(0); Game.render(); return true;`); await shot('d2-world-zoom0.png');
+  await go(`Game.overworld.fog = true; Game.setZoom(5); Game.enterTown(Game.overworld.town); Game.setZoom(5); Game.render(); return true;`); await shot('d3-town-roofs.png');
+  await go(`Game.leaveTown(); const cap = Game.overworld.towns.find(t => t.capital); Game._switchTo(Game.overworld, cap.pos); Game.enterTown(cap.pos); Game.setZoom(0); Game.render(); return true;`); await shot('d4-capital-zoom0.png');
+  await go(`Game.setZoom(5); Game.leaveTown(); Menu.open(); document.getElementById('menu-controls').click(); return true;`); await shot('d5-controls.png');
+  await go(`document.getElementById('menu-controls').click(); document.getElementById('menu-save').click(); return true;`); await shot('d6-save-menu.png');
+  await go(`Menu.close(); WeatherFX.on = true; return true;`);
+}
+

@@ -1,12 +1,12 @@
-// Ground level: every square of the world map has its own settlement-scale map (Town.SIZE, 400 x 140),
+// Ground level: every square of the world map has its own settlement-scale map (Town.SIZE, 320 x 320),
 // the same scale as a town. Towns, capitals, sites and open-air landmarks keep their own maps; every
 // other square is wild country made here, to match its land (Town.LANDS: sand and cacti in a desert,
 // pines on snow in the taiga, pools in a swamp...).
 //
 // The maps tile: walk off the edge of one and you step onto the next one, and your square on the world
 // map moves with you. That works because nothing in the terrain is decided per map. Every tile is a
-// function of its position in one big grid that covers the whole world (gx = wx * 400 + x,
-// gy = wy * 140 + y):
+// function of its position in one big grid that covers the whole world (gx = wx * W + x,
+// gy = wy * H + y):
 //   - which land a tile belongs to: the world square under it, after the position is pushed about by
 //     low-frequency noise, so the border between grassland and forest wanders instead of following the
 //     square's edge (and the neighbour computes exactly the same border from its side);
@@ -24,7 +24,7 @@
 var Wilds = {
   CACHE: 16,        // ground-level maps kept in memory
   PREFETCH: true,   // make the squares beside you in idle time, so stepping over an edge is instant
-  WARP: [110, 38],   // how far (tiles) a land border can wander from the square's edge
+  WARP: [0.275, 0.27], // how far a land border can wander from the square's edge (share of the map's width, height)
   cache: null,      // Map "wx,wy" -> level (oldest first)
   kept: {},         // "wx,wy" -> chests left on a map that was thrown away
   stats: null,
@@ -143,36 +143,39 @@ var Wilds = {
 
   // The world square whose land a ground tile belongs to (after the border wanders).
   _warped: function (n, gx, gy, W, H) {
-    var A = this.WARP;
-    var wx = n.warpX.get(gx / 230, gy / 80) * 0.65 + n.warpX.get(gx / 60 + 50, gy / 21 + 50) * 0.25 + n.warpX.get(gx / 14 + 90, gy / 5 + 90) * 0.1;
-    var wy = n.warpY.get(gx / 230, gy / 80) * 0.65 + n.warpY.get(gx / 60 + 50, gy / 21 + 50) * 0.25 + n.warpY.get(gx / 14 + 90, gy / 5 + 90) * 0.1;
-    return [gx + wx * A[0], gy + wy * A[1]];
+    // Noise scales are in squares (W, H), so the borders look the same whatever the map's shape.
+    if (!W) { var S = this.size(); W = S[0]; H = S[1]; }
+    var A = this.WARP, u = gx / W, v = gy / H;
+    var wx = n.warpX.get(u / 0.575, v / 0.57) * 0.65 + n.warpX.get(u / 0.15 + 50, v / 0.15 + 50) * 0.25 + n.warpX.get(u / 0.035 + 90, v / 0.036 + 90) * 0.1;
+    var wy = n.warpY.get(u / 0.575, v / 0.57) * 0.65 + n.warpY.get(u / 0.15 + 50, v / 0.15 + 50) * 0.25 + n.warpY.get(u / 0.035 + 90, v / 0.036 + 90) * 0.1;
+    return [gx + wx * A[0] * W, gy + wy * A[1] * H];
   },
 
   // ---- Shared cells ----
-  // Wild tiles never change, so every grass tile with the same shade is the same object (48 shades,
-  // plus the alternative look). A map is then 56,000 pointers, not 56,000 objects.
+  // Wild tiles never change, so every grass tile with the same shade is the same object (Tiles.SH^2
+  // shades from the two colour-noise layers at the tile's world position, plus the alternative look).
+  // A map is then 56,000 pointers, not 56,000 objects.
   _pools: {},
-  cell: function (type, h, look) {
+  cell: function (type, h, look, gx, gy) {
     var key = type + (look ? "|" + look.join() : "");
-    var pool = this._pools[key];
+    var pool = this._pools[key], NS = Tiles.SH * Tiles.SH;
     if (!pool) {
-      var t = Tiles[type], state = ROT.RNG.getState();
-      ROT.RNG.setSeed(type.length * 977 + 13);
+      var t = Tiles[type], sh = t.vary ? Tiles.shades(type) : null;
       pool = [];
-      for (var i = 0; i < 96; i++) {
-        var c = Tiles.make(type, 1, 0);
-        c.ch = t.ch;
-        if (i >= 48 && t.alt) { c.ch = t.alt; }
+      for (var i = 0; i < NS * 2; i++) {
+        var c = { type: type, ch: t.ch, fg: t.fg, bg: t.bg, passable: t.passable, indoor: !!t.indoor };
+        if (t.minutes) { c.minutes = t.minutes; }
+        if (t.open) { c.open = true; }
+        if (sh) { c.fg = sh[i % NS][0]; c.bg = sh[i % NS][1]; }
+        if (i >= NS && t.alt) { c.ch = t.alt; }
         if (look) { c.ch = look[0]; c.fg = look[1]; c.bg = look[2]; }
         c.wild = true;
         pool.push(c);
       }
-      ROT.RNG.setState(state);
       this._pools[key] = pool;
     }
     var t2 = Tiles[type];
-    return pool[(h % 48) + (t2.alt && ((h >>> 8) % 100) < 15 ? 48 : 0)];
+    return pool[(gx === undefined ? h % NS : Tiles.tone(gx, gy)) + (t2.alt && ((h >>> 8) % 100) < 15 ? NS : 0)];
   },
 
   // ---- Edges ----
@@ -289,7 +292,7 @@ var Wilds = {
     var defs = {};
     var def = function (k) { return defs[k] || (defs[k] = self.landDef(k)); };
     // 1. The land under every tile, and beaches.
-    var A = this.WARP;
+    var bw = Math.max(2, Math.round(W * 0.0225)), bh = Math.max(2, Math.round(H * 0.0214)); // beach width
     for (var y = 0; y < H; y++) {
       for (var x = 0; x < W; x++) {
         var gx = gx0 + x, gy = gy0 + y, p = this._warped(n, gx, gy, W, H);
@@ -298,7 +301,7 @@ var Wilds = {
         if (k !== "water" && k !== "lake") {
           // A beach where water is a few steps away (in the warped grid).
           for (var b = 0; b < 4; b++) {
-            var bx = p[0] + (b === 0 ? 9 : b === 1 ? -9 : 0), by = p[1] + (b === 2 ? 3 : b === 3 ? -3 : 0);
+            var bx = p[0] + (b === 0 ? bw : b === 1 ? -bw : 0), by = p[1] + (b === 2 ? bh : b === 3 ? -bh : 0);
             var bk = this.landOf(Math.floor(bx / W), Math.floor(by / H));
             if (bk === "water" || bk === "lake") { beach[i] = 1; break; }
           }
@@ -318,13 +321,13 @@ var Wilds = {
         else if (d.fields && this._field(gxx, gyy, d.fields)) { type = "field"; look = d.field && Town.FIELD_LOOKS[d.field] || null; }
       }
       types[j] = type;
-      cells[keys[j]] = this.cell(type, this._hash(gxx, gyy, 1), look);
+      cells[keys[j]] = this.cell(type, this._hash(gxx, gyy, 1), look, gxx, gyy);
     }
     var put = function (x2, y2, type2) {
       if (x2 < 0 || y2 < 0 || x2 >= W || y2 >= H) { return; }
       var i2 = y2 * W + x2;
       types[i2] = type2;
-      cells[keys[i2]] = self.cell(type2, self._hash(gx0 + x2, gy0 + y2, 1));
+      cells[keys[i2]] = self.cell(type2, self._hash(gx0 + x2, gy0 + y2, 1), null, gx0 + x2, gy0 + y2);
     };
     var level = {
       name: "wilds", wilds: true, worldPos: [wx, wy], width: W, height: H, cells: cells, chests: {}, fog: false, memory: {},
@@ -412,7 +415,7 @@ var Wilds = {
   // Minutes for one turn at ground level: the time a step onto this square takes on the world map (the
   // land's minutes, or the road's on a road), divided by the map's width for a step east or west and by
   // its height for a step north or south (or a diagonal, or anything that isn't a step: waiting, a swing).
-  // About 1-2 seconds on grass (8 min / 400 tiles, 8 min / 140 tiles).
+  // About 1.5 seconds on grass (8 min / 320 tiles).
   stepMinutes: function (cell, dir) {
     var L = Game.level, ow = this.ow;
     if (!L || !L.wilds || !ow) { return 1; }
@@ -420,7 +423,8 @@ var Wilds = {
     var sq = cell && (cell.type === "road" || cell.type === "bridge") && ow.roadMinutes ? ow.roadMinutes :
       (Tiles[kind] && Tiles[kind].minutes) || ow.minutesPerTurn || 8;
     var across = dir && dir[0] && !dir[1] ? L.width : L.height;
-    return sq / across;
+    // The weather on this square slows you as it does on the world map (src/game/Weather.js).
+    return sq * (typeof Weather !== "undefined" ? Weather.travelFactor(L.worldPos[0], L.worldPos[1], false) : 1) / across;
   },
 
   // ---- Moving between maps ----

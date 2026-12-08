@@ -191,7 +191,7 @@ var Dialogue = {
     choices.push({ label: "Pay them a compliment", act: chat("compliment"), disabled: talked, note: why || "they'll like you more" });
     choices.push({ label: "Make small talk", act: chat("smalltalk"), disabled: talked, note: why || "nothing changes" });
     choices.push({ label: "Insult them", act: chat("insult"), disabled: talked, note: why || "they'll like you less" });
-    if (Social.canRomanceYou(p) || Social.playerHas(p, "romantic")) {
+    if (Social.adult(p) && (Social.canRomanceYou(p) || Social.playerHas(p, "romantic"))) {
       choices.push({ label: "Flirt", act: chat("flirt"), disabled: talked, note: why || (you > Social.FLAIRS.romantic.gain ? "they might fall for you" : "like a compliment; they need to like you past " + Social.FLAIRS.romantic.gain + " to fall for you") });
     }
     choices.push({ label: "Ask about...", note: "the town, their family, friends, enemies", act: function () { self.ask(p); } });

@@ -71,6 +71,7 @@ var Overworld = {
       cells[KEYS[i1]] = c1;
     }
     this.tect = T;
+    this._seas(cells, ty, W, H, S, T, KEYS); // coastal waters, deep ocean and trenches
 
     // Two continents: the two biggest walkable landmasses. Each must be big enough for kingdoms.
     var comps = this._landmasses(cells, W, H);
@@ -205,6 +206,7 @@ var Overworld = {
 
     var level = {
       name: "overworld",
+      tect: T, // plate heights, for the relief shading (src/game/Terrain.js)
       width: W,
       height: H,
       cells: cells,
@@ -360,6 +362,122 @@ var Overworld = {
 
   // On the same continent? (There's no way across the sea between them.)
   sameLand: function (a, b) { return !a || !b || a.continent === b.continent; },
+
+  // ---- The sea: coastal waters, deep ocean, trenches ----
+  // Every sea square (not lakes) is one of three kinds (cell.sea; cell.type stays "water"):
+  //   coast   shallow water: within 2 squares of land, and out over the continental shelf (where the
+  //           plates' height is only a little below sea level), at most 3 world squares out. Shallow-
+  //           draft ships (keelboats, longships, galleys, the corbita) keep to it (Vehicles.navigable).
+  //   ocean   deep water: everything else.
+  //   trench  an ocean trench: a few long, narrow canyons along plate boundaries out in the deep
+  //           ocean (Tectonics), deepest in the middle and shallowing towards both ends and both
+  //           sides; cell.depth 0-1, shown by how dark the water is.
+  SEAS: { coast: "Coastal waters", ocean: "Deep ocean", trench: "Ocean trench" },
+  _seas: function (cells, ty, W, H, S, T, KEYS) {
+    var N = W * H, R = ROT.RNG.clone(); // (its own random numbers: the rest of the world comes out the same)
+    var sea = function (i) { return ty[i] === "water"; };
+    var toLand = Tectonics.distance(W, H, function (i) { return !sea(i) && ty[i] !== "lake"; }, null, 40 * S);
+    var kind = new Array(N), depth = new Float32Array(N);
+    for (var i = 0; i < N; i++) {
+      if (!sea(i)) { continue; }
+      var d = toLand[i];
+      kind[i] = d <= 2 || (d <= 3 * S && T.elev[i] > -0.17) ? "coast" : "ocean";
+    }
+    // Trenches: boundary cells between two plates, out in the deep ocean, grouped by the pair of plates.
+    var byPair = {};
+    for (var j = 0; j < N; j++) {
+      var jx = j % W, jy = (j - jx) / W;
+      if (kind[j] !== "ocean" || T.dist[j] !== 0 || T.other[j] < 0 || toLand[j] < 2 * S || jx < 8 * S || jx >= W - 8 * S || jy < 3 * S || jy >= H - 3 * S) { continue; }
+      var a = T.plate[j], b = T.other[j], key = a < b ? a + ":" + b : b + ":" + a;
+      (byPair[key] = byPair[key] || []).push(j);
+    }
+    var runs = [];
+    for (var pk in byPair) {
+      // The longest connected stretch of this boundary.
+      var set = {}, list = byPair[pk];
+      list.forEach(function (c) { set[c] = true; });
+      var seen = {}, best = null;
+      for (var li = 0; li < list.length; li++) {
+        if (seen[list[li]]) { continue; }
+        var comp = [], st = [list[li]];
+        seen[list[li]] = true;
+        while (st.length) {
+          var c0 = st.pop(), cx = c0 % W, cy = (c0 - cx) / W;
+          comp.push(c0);
+          for (var dy = -2; dy <= 2; dy++) {
+            for (var dx = -2; dx <= 2; dx++) {
+              var nx = cx + dx, ny = cy + dy, n = ny * W + nx;
+              if (nx < 0 || ny < 0 || nx >= W || ny >= H || seen[n] || !set[n]) { continue; }
+              seen[n] = true; st.push(n);
+            }
+          }
+        }
+        if (!best || comp.length > best.length) { best = comp; }
+      }
+      if (best && best.length >= 8 * S) {
+        var info = T.info(+pk.split(":")[0], +pk.split(":")[1]);
+        var pref = info.kind === "convergent" ? 3 : info.kind === "transform" ? 2 : 1;
+        runs.push({ cells: best, score: pref * 1000 + best.length + R.getUniform() * 400 });
+      }
+    }
+    runs.sort(function (p, q) { return q.score - p.score; });
+    var want = 3 + Math.floor(R.getUniform() * 3), made = [];
+    runs.slice(0, want).forEach(function (run) {
+      // The axis: the line through the stretch (its principal direction); u runs 0-1 along it.
+      var mx = 0, my = 0, n0 = run.cells.length;
+      run.cells.forEach(function (c) { mx += c % W; my += (c - c % W) / W; });
+      mx /= n0; my /= n0;
+      var sxx = 0, syy = 0, sxy = 0;
+      run.cells.forEach(function (c) { var x = c % W - mx, y = (c - c % W) / W - my; sxx += x * x; syy += y * y; sxy += x * y; });
+      var ang = 0.5 * Math.atan2(2 * sxy, sxx - syy), ax = Math.cos(ang), ay = Math.sin(ang);
+      var proj = run.cells.map(function (c) { return (c % W - mx) * ax + ((c - c % W) / W - my) * ay; });
+      var lo = Math.min.apply(null, proj), hi = Math.max.apply(null, proj);
+      var len = Math.min(hi - lo, (14 + R.getUniform() * 12) * S); // 14-26 world squares long at most
+      var start = lo + R.getUniform() * (hi - lo - len);
+      var axis = [], us = [];
+      run.cells.forEach(function (c, k) { if (proj[k] >= start && proj[k] <= start + len) { axis.push(c); us.push((proj[k] - start) / Math.max(1, len)); } });
+      if (axis.length < 4 * S) { return; }
+      var hw = 1.5 + R.getUniform() * 1.5 + S / 4, max = 0.5 + R.getUniform() * 0.5;
+      // Out from the axis: each cell takes the u of the nearest axis cell and its distance across.
+      var dist = {}, uOf = {}, q = axis.slice();
+      axis.forEach(function (c, k) { dist[c] = 0; uOf[c] = us[k]; });
+      for (var h = 0; h < q.length; h++) {
+        var c1 = q[h], x1 = c1 % W, y1 = (c1 - x1) / W;
+        for (var e = 0; e < 8; e++) {
+          var d8 = ROT.DIRS[8][e], x2 = x1 + d8[0], y2 = y1 + d8[1], c2 = y2 * W + x2;
+          if (x2 < 0 || y2 < 0 || x2 >= W || y2 >= H || dist[c2] !== undefined || kind[c2] !== "ocean" && kind[c2] !== "trench") { continue; }
+          var nd = dist[c1] + (d8[0] && d8[1] ? 1.41 : 1);
+          if (nd > hw + 1) { continue; }
+          dist[c2] = nd; uOf[c2] = uOf[c1]; q.push(c2);
+        }
+      }
+      var count = 0;
+      for (var ck in dist) {
+        var u = uOf[ck], across = dist[ck] / (hw + 1);
+        var dep = max * Math.pow(Math.sin(Math.PI * Math.max(0, Math.min(1, u))), 0.6) * (1 - across * across);
+        if (dep < 0.08) { continue; }
+        if (kind[ck] !== "trench" || dep > depth[ck]) { kind[ck] = "trench"; depth[ck] = dep; count++; }
+      }
+      if (count) { made.push({ length: Math.round(len), depth: max }); }
+    });
+    // The cells: the look of each kind; trenches darker the deeper they are.
+    var ABYSS = [2, 6, 22], ABYSS_FG = [40, 70, 140];
+    for (var m = 0; m < N; m++) {
+      if (!kind[m]) { continue; }
+      var x3 = m % W, old = cells[KEYS[m]], c3 = Tiles.make(kind[m], x3, (m - x3) / W);
+      c3.type = "water"; c3.sea = kind[m];
+      if (old.fjord) { c3.fjord = true; c3.bg = old.bg; }
+      if (old.strait) { c3.strait = true; }
+      if (kind[m] === "trench") {
+        var dd = depth[m];
+        c3.depth = Math.round(dd * 100) / 100;
+        c3.bg = ROT.Color.toHex(ROT.Color.interpolate(ROT.Color.fromString(c3.bg), ABYSS, Math.min(1, dd * 1.1)));
+        c3.fg = ROT.Color.toHex(ROT.Color.interpolate(ROT.Color.fromString(c3.fg), ABYSS_FG, dd * 0.8));
+      }
+      cells[KEYS[m]] = c3;
+    }
+    this.trenches = made;
+  },
 
   // Walkable landmasses (8-way over passable land), biggest first: lists of "x,y" keys.
   _landmasses: function (cells, W, H) {
@@ -580,3 +698,8 @@ MinHeap.prototype.pop = function () {
   }
   return top;
 };
+
+// The kinds of sea (Overworld._seas). Cells keep type "water"; these give them their look.
+Tiles.coast = { ch: "~", fg: "#7cc4f0", bg: "#1f5c8c", passable: false, vary: 14 };
+Tiles.ocean = { ch: "~", fg: "#4a8ad8", bg: "#0f2852", passable: false, vary: 14 };
+Tiles.trench = { ch: "~", fg: "#3a6ab8", bg: "#0a1e44", passable: false, vary: 8 };

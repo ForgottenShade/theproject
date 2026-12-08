@@ -164,7 +164,7 @@ var FleetUI = {
       var d = V.SHIPS[o.type];
       var best = Math.min(V.shipMinutes(o, V.wind)), worst = V.shipMinutes(o, (V.wind + 4) % 8);
       this._kv(g, "Ship", d.name + ": " + d.desc);
-      this._kv(g, "Draft", { river: "river (rivers, lakes, close inshore)", shallow: "shallow (rivers, lakes, open sea)", coastal: "coastal (within " + 3 * (Overworld.SCALE || 4) + " squares of land)", deep: "deep (any sea, not rivers)" }[d.draft]);
+      this._kv(g, "Draft", { river: "river (rivers, lakes, close inshore)", shallow: "shallow (rivers, lakes, coastal waters)", coastal: "coastal (lakes and coastal waters, not the deep ocean)", deep: "deep (any sea, ocean and trench, not rivers)" }[d.draft]);
       this._kv(g, "Speed", isFinite(best) ? Math.round(best * 10) / 10 + " min a square downwind, " + Math.round(worst * 10) / 10 + " upwind (wind towards the " + V.DIR_NAMES[V.wind] + "; walking the plain is " + Game.overworld.minutesPerTurn + ")" : V.canSail(o));
       this._kv(g, "Crew", V.members(o, "sailor").length + " sailors (needs " + d.crew[0] + ", room for " + d.crew[1] + ")" + (d.rowers[1] ? " · " + V.members(o, "rower").length + " rowers (needs " + d.rowers[0] + ", room for " + d.rowers[1] + ")" : "") + " · combat " + d.combat);
       this._kv(g, "Hull", Math.round(o.cond) + "%" + (o.cond < 30 ? " — leaking: slower" : "") + " · carries " + d.carries + " cart" + (d.carries === 1 ? "" : "s") + " or wagons (4 animals each)");

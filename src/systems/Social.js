@@ -223,10 +223,31 @@ var Social = {
     var o = p.partnerId ? this.people[p.partnerId] : null;
     return o && o.alive ? o : null;
   },
+  // Every way a romance starts (courting, a founding couple, a wedding) goes through here: never
+  // with anyone under ROMANCE_AGE. Returns false if refused.
   _setCouple: function (a, b, on) {
+    if (on && (!this.adult(a) || !this.adult(b))) { return false; }
     var fl = this.pair(a, b).flairs;
     if (on) { fl.romantic = true; this.pair(a, b).since = this.today(); a.partnerId = b.id; b.partnerId = a.id; }
     else { delete fl.romantic; if (a.partnerId === b.id) { a.partnerId = null; } if (b.partnerId === a.id) { b.partnerId = null; } }
+    return true;
+  },
+  // Old enough for romance (with townsfolk or with you).
+  adult: function (p) { return !!p && (p === Game.player || this.age(p) >= this.ROMANCE_AGE); },
+  // Safety net, run daily: no romance, partner or marriage may involve a child (whatever made it).
+  _noChildRomance: function (level) {
+    var self = this;
+    level.social.people.forEach(function (p) {
+      if (self.adult(p)) { return; }
+      if (p.playerFlairs) { delete p.playerFlairs.romantic; }
+      var o = p.partnerId ? self.people[p.partnerId] : null;
+      if (o) {
+        var pr = self.pairs[self.key(p, o)];
+        if (pr) { delete pr.flairs.romantic; delete pr.flairs.familial; if (pr.kin === "spouse") { pr.kin = null; } }
+        if (o.partnerId === p.id) { o.partnerId = null; }
+      }
+      p.partnerId = null;
+    });
   },
   spouse: function (p) {
     var o = this.partner(p);
@@ -282,7 +303,7 @@ var Social = {
 
   canRomance: function (a, b) {
     if (!a.alive || !b.alive) { return false; }
-    if (this.age(a) < this.ROMANCE_AGE || this.age(b) < this.ROMANCE_AGE) { return false; }
+    if (!this.adult(a) || !this.adult(b)) { return false; }
     if (Math.abs(this.age(a) - this.age(b)) > this.MAX_AGE_GAP) { return false; }
     if (a.likes !== b.sex || b.likes !== a.sex) { return false; }
     if (this.partner(a) || this.partner(b)) { return false; }
@@ -353,7 +374,7 @@ var Social = {
       if (!pf.platonic && s > F.platonic.gain && this.rand() < this.gainChance(s, F.platonic.gain)) {
         pf.platonic = true; UI.log(name + " counts you as a friend now.", "hit");
       }
-      if (flirt && !pf.romantic && s > F.romantic.gain && this.canRomanceYou(a) && this.rand() < this.gainChance(s, F.romantic.gain)) {
+      if (flirt && !pf.romantic && s > F.romantic.gain && this.canRomanceYou(a) && this.adult(a) && this.rand() < this.gainChance(s, F.romantic.gain)) {
         pf.romantic = true; UI.log(name + " is smitten with you!", "hit");
       }
     } else if (outcome === "negative") {
@@ -366,7 +387,7 @@ var Social = {
 
   // Can this person fall for you? An adult (18+) with no partner of their own.
   canRomanceYou: function (a) {
-    return a.alive && this.age(a) >= this.ROMANCE_AGE && !this.partner(a);
+    return a.alive && this.adult(a) && !this.partner(a);
   },
 
   // Merchants give friends (and partners) 10% off.
@@ -381,6 +402,7 @@ var Social = {
     var day = Clock.day();
     if (p._chatDay === day) { return null; }
     p._chatDay = day;
+    if (choice === "flirt" && !this.adult(p)) { choice = "smalltalk"; } // nobody flirts with a child
     var outcome = { compliment: "positive", smalltalk: "neutral", insult: "negative", flirt: "positive" }[choice];
     this._flirting = choice === "flirt";
     this.interact(p, Game.player, outcome);
@@ -391,6 +413,7 @@ var Social = {
   // ---- Weddings, births, deaths ----
 
   marry: function (a, b) {
+    if (!this.adult(a) || !this.adult(b)) { return; }
     var p = this.pair(a, b);
     p.flairs.familial = true;
     p.kin = "spouse";
@@ -576,8 +599,7 @@ var Social = {
           if (!self.closeKin(w, husband)) { wife = w; }
           else { self._remove(level, w); }
         }
-        if (!wife) { return; }
-        self._setCouple(husband, wife, true);
+        if (!wife || !self._setCouple(husband, wife, true)) { return; }
         self.pair(husband, wife).chem = 0.04 + self.rand() * 0.1; // they chose each other: good chemistry
         self.pair(husband, wife).flairs.familial = true;
         self.pair(husband, wife).kin = "spouse";
@@ -741,6 +763,7 @@ var Social = {
   dayTick: function (level) {
     var s = level.social, self = this;
     this.drift(level);
+    this._noChildRomance(level);
     var live = s.people.filter(function (p) { return p.alive; });
     live.forEach(function (p) {
       if (p.role !== "leader" && p.role !== "soldier") { self._setRole(p); }

@@ -23,7 +23,9 @@ var Game = {
   _lightCache: {},
 
   init: function () {
-    this.display = new ROT.Display({ width: 80, height: 25, fontSize: 18 });
+    // Square cells, each 1.25 times the size of its glyph (PAD), so there's room round every character.
+    this.display = new ROT.Display({ width: 80, height: 25, fontSize: 18, spacing: this.PAD, forceSquareRatio: true });
+    this._smoothBackgrounds(this.display);
     var canvas = this.display.getContainer();
     document.getElementById("game").appendChild(canvas);
     this.setZoom(this.zoom);
@@ -65,6 +67,12 @@ var Game = {
   // that span, then the view grows to fill the rest of the window (never past the map's edges).
   // fit() runs again whenever the window changes size or you go to a level of another size.
   view: [80, 25],
+  PAD: 1.25, // a cell is this many times the size of the glyph in it (square cells)
+  TINY: 5,   // glyphs smaller than this (px) aren't drawn: colours only
+  // Marks on flat natural ground (grass, sand, plains, open water) aren't drawn: the colour says it all.
+  // Trees, hills, mountains, rocks, buildings, roads and places keep theirs.
+  FLAT: { ".": 1, ",": 1, "'": 1, '"': 1, "`": 1, "~": 1, "\u00b7": 1 },
+  SIMPLE_ZOOMS: 1, // zoom levels 0..this are colours only whatever the cell size (spool: the 2 farthest zooms)
 
   setZoom: function (i) {
     this.zoom = Math.max(0, Math.min(this.ZOOMS.length - 1, i));
@@ -75,11 +83,15 @@ var Game = {
     var box = document.getElementById("game");
     var availW = Math.max(200, box.clientWidth - 4), availH = Math.max(120, box.clientHeight - 4);
     var W = this.level ? this.level.width : this.WIDTH, H = this.level ? this.level.height : this.HEIGHT;
-    var z = this.ZOOMS[this.zoom];
+    var z = this.zoom === 0 ? [W, H] : this.ZOOMS[this.zoom]; // zoom 0: the whole map, whatever its shape
     var span = [Math.min(z[0], W), Math.min(z[1], H)];
-    this.display.setOptions({ width: span[0], height: span[1] });
-    var font = Math.max(6, this.display.computeFontSize(availW, availH));
-    this.display.setOptions({ fontSize: font });
+    // The biggest square cell that fits the span; the glyph is 1/PAD of it. Far out the cells get too
+    // small to read a letter: below TINY px the map is drawn as colours only (much faster), with the
+    // people as dots of their colour and a ring round you (_mark).
+    var cell = Math.min(availW / span[0], availH / span[1]);
+    var font = Math.max(1, Math.floor(cell / this.PAD));
+    this._tiny = font < this.TINY || this.zoom <= this.SIMPLE_ZOOMS; // the farthest zooms are always colours only
+    this.display.setOptions({ width: span[0], height: span[1], fontSize: font });
     var size = this.display.computeSize(availW, availH);
     this.view = [Math.max(span[0], Math.min(W, size[0])), Math.max(span[1], Math.min(H, size[1]))];
     this.display.setOptions({ width: this.view[0], height: this.view[1] });
@@ -125,6 +137,7 @@ var Game = {
     Adventurers.advance();    // travelling adventurers move between taverns
     Vehicles.advance();       // feed, wages and upkeep at midnight, foals, wind, pirates, thieves
     Estate.advance();         // your businesses: workshops, sales and wages at midnight; merchant caravans on the road
+    Weather.advance();        // winds, clouds, rain, snow and storms, hour by hour (src/game/Weather.js)
   },
 
   // ---- Worlds and levels ----
@@ -145,16 +158,17 @@ var Game = {
 
     this.overworld = Overworld.generate(this.WORLD[0], this.WORLD[1]);
     Wilds.reset(this.overworld); // every other square's ground-level map, made when you get there (src/game/Wilds.js)
+    Weather.reset(this.overworld); // winds round the oceans, rain on the hills, storms (src/game/Weather.js)
     Economy.init(this.overworld);
     Adventurers.reset(this.overworld);
     this.overworld.scheduler = new ROT.Scheduler.Simple(); // just the player: caravans move with the clock
-    // Fog on the world map too (Sight.world). Everyone knows where the towns and the roads are.
+    // Fog on the world map too (Sight.world). Everyone knows where the towns (and their harbours) are; roads you find.
     var ow = this.overworld;
     ow.fog = true;
     ow.memory = {};
     for (var ck in ow.cells) {
       var c = ow.cells[ck], poi = ow.pois[ck];
-      if (c.road || c.harbour || (poi && (poi.kind === "town" || poi.type === "fortress"))) { ow.memory[ck] = { ch: c.ch, fg: c.fg, bg: c.bg }; }
+      if (c.harbour || (poi && (poi.kind === "town" || poi.type === "fortress"))) { ow.memory[ck] = { ch: c.ch, fg: c.fg, bg: c.bg }; } // roads you find for yourself
     }
     this.player = new Player(this.overworld.start[0], this.overworld.start[1]);
     this.overworld.scheduler.add(this.player, true);
@@ -411,6 +425,8 @@ var Game = {
     if (this.engine) { this.engine.lock(); }
     Vehicles.onSwitch(this.level, level, pos); // the caravan waits outside (or at the stables), and rejoins you
     this.level = level;
+    Roofs.reset(level); // work out its rooms afresh (things get built)
+    Terrain.reset(level);
     if (level.name === "dungeon") { this.dungeon = level; }
     this.hover = null;
     this.visible = null;
@@ -443,6 +459,7 @@ var Game = {
   _look: function (key) {
     var cell = this.level.cells[key];
     var look = { ch: cell.ch, fg: cell.fg, bg: cell.bg, indoor: cell.indoor };
+    if (this.level.doorsOpen && this.level.doorsOpen[key]) { look.ch = "'"; } // an open door (src/game/Roofs.js)
     var chest = this.level.chests[key];
     if (chest) {
       look.ch = chest.glyph || "*";
@@ -494,8 +511,246 @@ var Game = {
     return c;
   },
 
+  // ---- Smooth backgrounds ----
+  // rot.js draws every cell as a flat square. Natural ground and water are instead painted underneath
+  // as one smooth picture: each cell's colour is a pixel of a small image that is stretched over the
+  // map with bilinear filtering, so colours fade from square to square. Land and water are separate
+  // pictures, each cut to its own cells, so a shore stays sharp. On the world map each cell is 3x3
+  // pixels first, so the fade between biomes is a thin band at the edge of a square, not a wash.
+  // render() fills _bgJob; the display paints it when it redraws (same frame as the glyphs).
+  _rgbCache: {}, _rgbN: 0,
+  _rgb: function (color) {
+    var c = this._rgbCache[color];
+    if (!c) {
+      if (++this._rgbN > 50000) { this._rgbCache = {}; this._rgbN = 0; }
+      c = this._rgbCache[color] = ROT.Color.fromString(color);
+    }
+    return c;
+  },
+  _smoothBackgrounds: function (display) {
+    var be = display._backend, self = this, clear = be.clear.bind(be);
+    // A cell on smooth ground has a see-through background and often no mark at all (flat ground): skip the
+    // empty fill and the empty text, which are most of the cells on the world map.
+    var CLEAR = "rgba(0,0,0,0)";
+    be._drawNoCache = function (data, clearBefore) {
+      var x = data[0], y = data[1], ch = data[2], bg = data[4], cx = this._ctx;
+      if (clearBefore && bg !== CLEAR) {
+        var b = this._options.border;
+        cx.fillStyle = bg;
+        cx.fillRect(x * this._spacingX + b, y * this._spacingY + b, this._spacingX - b, this._spacingY - b);
+      }
+      if (!ch || ch === " ") { return; }
+      cx.fillStyle = data[3];
+      cx.fillText(ch, (x + 0.5) * this._spacingX, Math.ceil((y + 0.5) * this._spacingY));
+    };
+    be.clear = function () {
+      clear();
+      if (self._farOn && self._farCanvas) {
+        // Colours-only far zoom: one pixel a cell, stretched over the canvas (_renderFar).
+        var cx = be._ctx; cx.imageSmoothingEnabled = false;
+        cx.drawImage(self._farCanvas, 0, 0, cx.canvas.width, cx.canvas.height);
+        return;
+      }
+      if (self._bgJob) { self._paintBackgrounds(be._ctx, self._bgJob); }
+    };
+  },
+  _paintBackgrounds: function (ctx, job) {
+    var W = job.w, H = job.h, N = W * H, grp = job.grp, rgb = job.rgb, K = job.k;
+    var cw = ctx.canvas.width, chh = ctx.canvas.height;
+    var sc = this._bgCanvases || (this._bgCanvases = { low: document.createElement("canvas"), mask: document.createElement("canvas"), off: document.createElement("canvas"), comp: document.createElement("canvas") });
+    // Same picture as last time (the mouse moved, a being stepped): reuse it.
+    var last = this._bgLast, comp = sc.comp;
+    if (last && last.w === W && last.h === H && last.k === K && last.hole === job.hole && comp.width === cw && comp.height === chh && this._sameBytes(last.grp, grp) && this._sameBytes(last.rgb, rgb)) {
+      ctx.drawImage(comp, 0, 0);
+      return;
+    }
+    this._bgLast = job;
+    if (comp.width !== cw || comp.height !== chh) { comp.width = cw; comp.height = chh; }
+    var cctx = comp.getContext("2d");
+    cctx.clearRect(0, 0, cw, chh);
+    var col = new Uint8Array(N * 3), has = new Uint8Array(N), q = new Int32Array(N);
+    for (var g = 1; g <= 2; g++) {
+      // This group's cells keep their colours; every other cell takes the colour of the nearest one
+      // (so the edges of the picture don't fade towards black or the other group).
+      var qh = 0, qt = 0;
+      has.fill(0);
+      for (var i = 0; i < N; i++) {
+        if (grp[i] === g) { has[i] = 1; q[qt++] = i; col[i * 3] = rgb[i * 3]; col[i * 3 + 1] = rgb[i * 3 + 1]; col[i * 3 + 2] = rgb[i * 3 + 2]; }
+      }
+      if (!qt) { continue; }
+      while (qh < qt) {
+        var j = q[qh++], x = j % W, y = (j - x) / W;
+        for (var d = 0; d < 4; d++) {
+          var nx = x + (d === 0 ? 1 : d === 1 ? -1 : 0), ny = y + (d === 2 ? 1 : d === 3 ? -1 : 0);
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) { continue; }
+          var n = ny * W + nx;
+          if (has[n]) { continue; }
+          has[n] = 1; col[n * 3] = col[j * 3]; col[n * 3 + 1] = col[j * 3 + 1]; col[n * 3 + 2] = col[j * 3 + 2];
+          q[qt++] = n;
+        }
+      }
+      // The picture (K x K pixels a cell) and the mask (one pixel a cell, drawn without smoothing).
+      var low = sc.low, mask = sc.mask;
+      if (low.width !== W * K || low.height !== H * K) { low.width = W * K; low.height = H * K; }
+      if (mask.width !== W || mask.height !== H) { mask.width = W; mask.height = H; }
+      var lctx = low.getContext("2d"), img = lctx.createImageData(W * K, H * K), px = img.data, LW = W * K;
+      for (var cy = 0; cy < H; cy++) {
+        for (var cx = 0; cx < W; cx++) {
+          var ci = (cy * W + cx) * 3;
+          for (var ky = 0; ky < K; ky++) {
+            var o = ((cy * K + ky) * LW + cx * K) * 4;
+            for (var kx = 0; kx < K; kx++, o += 4) { px[o] = col[ci]; px[o + 1] = col[ci + 1]; px[o + 2] = col[ci + 2]; px[o + 3] = 255; }
+          }
+        }
+      }
+      lctx.putImageData(img, 0, 0);
+      var mctx = mask.getContext("2d"), mimg = mctx.createImageData(W, H), mp = mimg.data;
+      for (var m = 0; m < N; m++) { if (grp[m] === g) { mp[m * 4 + 3] = 255; } }
+      mctx.putImageData(mimg, 0, 0);
+      var off = sc.off;
+      if (off.width !== cw || off.height !== chh) { off.width = cw; off.height = chh; }
+      var octx = off.getContext("2d");
+      octx.globalCompositeOperation = "copy";
+      octx.imageSmoothingEnabled = true;
+      octx.imageSmoothingQuality = "low"; // plain bilinear: no ringing at sharp edges
+      if (g === 1 && !job.hole) {
+        // Land with nothing unexplored in view: no cut needed (water is laid over it cut to shape, and buildings,
+        // roads and the like bring their own background), so it goes straight on: 3 full-size copies fewer.
+        cctx.imageSmoothingEnabled = true; cctx.imageSmoothingQuality = "low";
+        cctx.drawImage(low, 0, 0, cw, chh);
+        continue;
+      }
+      octx.drawImage(low, 0, 0, cw, chh);
+      octx.globalCompositeOperation = "destination-in";
+      octx.imageSmoothingEnabled = false;
+      octx.drawImage(mask, 0, 0, cw, chh);
+      octx.globalCompositeOperation = "source-over";
+      cctx.drawImage(off, 0, 0);
+    }
+    ctx.drawImage(comp, 0, 0);
+  },
+  _sameBytes: function (a, b) {
+    if (a.length !== b.length) { return false; }
+    for (var i = 0; i < a.length; i++) { if (a[i] !== b[i]) { return false; } }
+    return true;
+  },
+
   // Redraw the screen: the part of the level the camera shows. In a dungeon, only what the
   // player can see is drawn as it is now; the rest is drawn from memory (dimmed), or not at all.
+  // Colours-only zoom (_tiny): a ring round the player, so you can find yourself on a map of tiny cells.
+  _mark: function (cam) {
+    var box = document.getElementById("game"), el = document.getElementById("player-mark");
+    if (!box) { return; }
+    if (!this._tiny) { if (el) { el.hidden = true; } return; }
+    if (!el) { el = document.createElement("div"); el.id = "player-mark"; box.appendChild(el); }
+    var cv = this.display.getContainer(), r = cv.getBoundingClientRect();
+    var cw = r.width / this.view[0], chh = r.height / this.view[1];
+    var px = r.left + (this.player.getX() - cam[0] + 0.5) * cw, py = r.top + (this.player.getY() - cam[1] + 0.5) * chh;
+    el.hidden = false;
+    el.style.left = Math.round(px) + "px"; el.style.top = Math.round(py) + "px";
+  },
+
+  // ---- Far zoom: colours only ----
+  // When the cells are too small for a letter, the map is one picture with a pixel per cell. Each cell's
+  // colour (its roof, or its ground with what's on it, shaded by the terrain, tinted by borders) is kept
+  // (Game._farCache) and only worked out again when it can have changed: the whole map when you enter or
+  // leave a room (roofs) or toggle borders, otherwise just what's around you (a door, a chest) and, on
+  // fogged maps, what you can see now. Daylight, dimming for remembered cells and lamplight are then
+  // simple multiplications per pixel. Returns { draw, done }: draw() puts a being, a ship or the hover
+  // on the picture (as a dot of its colour); done() hands the picture to the display.
+  _farBase: function (level, cam, VW, VH, light, glow, roofs, open, relief, borders, snow, snowM) {
+    var self = this, W = level.width, H = level.height, fog = !!level.fog, vis = this.visible;
+    var sig = (roofs ? Object.keys(open).sort().join(".") : "") + "|" + (borders ? 1 : 0) + "|" + (fog ? 1 : 0);
+    // Kept beside the level, not on it, so saves don't carry it.
+    var cache = this._farCache || (this._farCache = new WeakMap()), F = cache.get(level);
+    var colour = function (x, y, i) {
+      var k = x + "," + y, look = null, cell = level.cells[k];
+      if (fog) {
+        look = level.memory[k];
+        if (!look) { F.known[i] = 0; return; }
+        if (borders) { look = self._borderLook(level, x, y, look); }
+      } else {
+        if (!cell) { F.known[i] = 0; return; }
+        var roof = roofs && Roofs.cover(level, k, open);
+        if (roof) {
+          var c0 = self._rgb(Terrain.tint(roof.bg, relief ? relief[i] : 1));
+          F.rgb[i * 3] = c0[0]; F.rgb[i * 3 + 1] = c0[1]; F.rgb[i * 3 + 2] = c0[2]; F.known[i] = 1; F.indoor[i] = 0;
+          return;
+        }
+        look = self._look(k);
+        if (borders) { look = self._borderLook(level, x, y, look); }
+      }
+      var c = self._rgb(relief && relief[i] !== 1 ? Terrain.tint(look.bg, relief[i]) : look.bg);
+      F.rgb[i * 3] = c[0]; F.rgb[i * 3 + 1] = c[1]; F.rgb[i * 3 + 2] = c[2]; F.known[i] = 1; F.indoor[i] = look.indoor ? 1 : 0;
+    };
+    if (!F || F.W !== W || F.H !== H || F.sig !== sig || F.relief !== relief || F.dirty) {
+      F = { W: W, H: H, sig: sig, relief: relief, rgb: new Uint8Array(W * H * 3), known: new Uint8Array(W * H), indoor: new Uint8Array(W * H) };
+      cache.set(level, F);
+      for (var y0 = 0; y0 < H; y0++) { for (var x0 = 0; x0 < W; x0++) { colour(x0, y0, y0 * W + x0); } }
+    } else {
+      // Things change near you (doors, chests, a field cut): refresh the squares round you.
+      var px = this.player.getX(), py = this.player.getY(), R = 14;
+      for (var ry = Math.max(0, py - R); ry <= Math.min(H - 1, py + R); ry++) {
+        for (var rx = Math.max(0, px - R); rx <= Math.min(W - 1, px + R); rx++) { colour(rx, ry, ry * W + rx); }
+      }
+    }
+    // On fogged maps: what you see now is in memory, so its colour can be new.
+    var seen = null;
+    if (fog && vis) {
+      seen = new Uint8Array(W * H);
+      for (var vk in vis) {
+        var c2 = vk.indexOf(","), vx = +vk.slice(0, c2), vy = +vk.slice(c2 + 1);
+        if (vx < 0 || vy < 0 || vx >= W || vy >= H) { continue; }
+        seen[vy * W + vx] = 1; colour(vx, vy, vy * W + vx);
+      }
+    }
+    // The picture.
+    var cv = this._farCanvas || (this._farCanvas = document.createElement("canvas"));
+    if (cv.width !== VW || cv.height !== VH) { cv.width = VW; cv.height = VH; }
+    var cctx = cv.getContext("2d"), img = cctx.createImageData(VW, VH), px4 = img.data;
+    var L0 = light ? light[0] / 255 : 1, L1 = light ? light[1] / 255 : 1, L2 = light ? light[2] / 255 : 1;
+    var rgb = F.rgb, known = F.known, indoor = F.indoor;
+    for (var sy = 0; sy < VH; sy++) {
+      var y = sy + cam[1];
+      if (y < 0 || y >= H) { continue; }
+      for (var sx = 0; sx < VW; sx++) {
+        var x = sx + cam[0];
+        if (x < 0 || x >= W) { continue; }
+        var i = y * W + x, o = (sy * VW + sx) * 4;
+        px4[o + 3] = 255;
+        if (!known[i]) { continue; } // black
+        var r = rgb[i * 3], g = rgb[i * 3 + 1], b = rgb[i * 3 + 2];
+        if (seen && !seen[i]) { r = r * 0.25 + 7.5; g = g * 0.25 + 9; b = b * 0.25 + 16.5; } // remembered: faded (Sight.dim)
+        if (snow && !indoor[i] && snowM[i]) { var sa = snow * snowM[i] / 255; r += (226 - r) * sa; g += (232 - g) * sa; b += (242 - b) * sa; } // lying snow
+        if (light && !indoor[i]) { r *= L0; g *= L1; b *= L2; }
+        px4[o] = r; px4[o + 1] = g; px4[o + 2] = b;
+      }
+    }
+    var put = function (x, y, c, lit) {
+      var sx = x - cam[0], sy = y - cam[1];
+      if (sx < 0 || sy < 0 || sx >= VW || sy >= VH || !c) { return; }
+      var o = (sy * VW + sx) * 4;
+      px4[o] = lit ? c[0] * lit[0] / 255 : c[0]; px4[o + 1] = lit ? c[1] * lit[1] / 255 : c[1]; px4[o + 2] = lit ? c[2] * lit[2] / 255 : c[2]; px4[o + 3] = 255;
+    };
+    // Lamplight from windows after dark.
+    if (glow && light) {
+      for (var gk in glow) {
+        var c3 = gk.indexOf(","), gx = +gk.slice(0, c3), gy = +gk.slice(c3 + 1), gi = gy * W + gx;
+        if (gx < cam[0] || gy < cam[1] || gx >= cam[0] + VW || gy >= cam[1] + VH || !known[gi] || indoor[gi] || (seen && !seen[gi])) { continue; }
+        put(gx, gy, [rgb[gi * 3], rgb[gi * 3 + 1], rgb[gi * 3 + 2]], Floors.glowLight(light, Math.round(glow[gk] * 10) / 10));
+      }
+    }
+    return {
+      // A being (mark: a dot of its own colour) or the background someone gives (a ship, the hover).
+      draw: function (x, y, ch, fg, bg, indoor, group, mark) {
+        var col = mark || (ch && ch !== " " && !group) ? fg : bg; // things show as their glyph's colour
+        if (!col || col.indexOf("rgba") === 0) { return; }
+        put(x, y, self._rgb(col), light && !indoor ? light : null);
+      },
+      done: function () { cctx.putImageData(img, 0, 0); }
+    };
+  },
+
   render: function () {
     var level = this.level;
     var p = this.player;
@@ -509,8 +764,13 @@ var Game = {
     if (typeof Dev !== "undefined") { Dev.tick(); }
     for (var ck in level.chests) { if (level.chests[ck].questPile && level.chests[ck].isEmpty()) { delete level.chests[ck]; } } // picked-up quest items
     var below = level.ground || null; // upstairs: the settlement below, seen out of the windows
-    if (level.fog) {
+    // While you pan the map (middle-drag) you haven't moved: what you can see is the same as last time.
+    var sameSight = this.pan && this._sightAt && this._sightAt[0] === level && this._sightAt[1] === p.getX() && this._sightAt[2] === p.getY() && this._sightAt[3];
+    if (level.fog && sameSight) {
+      this.visible = this._sightAt[3];
+    } else if (level.fog) {
       this.visible = Sight.forPlayer(level, p.getX(), p.getY());
+      this._sightAt = [level, p.getX(), p.getY(), this.visible];
       for (var key in this.visible) {
         if (level.cells[key]) { level.memory[key] = this._look(key); }
         else if (below) { var seen = Floors.belowLook(level, key); if (seen) { level.seen[key] = seen; } }
@@ -522,9 +782,27 @@ var Game = {
     var self = this;
     // Lamplight from windows after dark (src/game/Floors.js).
     var glow = light && light[0] + light[1] + light[2] < 640 ? Floors.lamps(below || level) : null;
-    var draw = function (x, y, ch, fg, bg, indoor) {
+    // Roofs over buildings: all but the room you're in (src/game/Roofs.js).
+    var roofs = Roofs.applies(level), open = roofs ? Roofs.openRooms(level, p.getX(), p.getY()) : null;
+    // Light from the upper left: slopes and shadows of tall things (src/game/Terrain.js).
+    var relief = Terrain.applies(level) ? Terrain.shade(level) : null, LW = level.width;
+    // Snow lying on the ground (settlement maps only): ground and roofs whiten, water doesn't (src/game/Weather.js).
+    var snow = WeatherFX.snowAt(level), snowM = snow ? WeatherFX.snowMask(level) : null;
+    this._roofOpen = open;
+    // Backgrounds of natural ground and water are drawn smooth, blended from square to square
+    // (_paintBackgrounds); here we note each one's colour and kind. grp: 0 crisp, 1 land, 2 water.
+    var VW = z[0], VH = z[1];
+    var grp = new Uint8Array(VW * VH), rgb = new Uint8Array(VW * VH * 3), raw = new Array(VW * VH);
+    var CLEAR = "rgba(0,0,0,0)", hole = false; // hole: some cell in view is drawn as nothing (unexplored)
+    // Far zoom (cells too small for a letter, not upstairs): the whole view is one small picture, a pixel
+    // a cell, built from numbers instead of drawing 100,000+ cells one by one (_renderFar).
+    var far = this._tiny && !below ? this._farBase(level, cam, VW, VH, light, glow, roofs, open, relief, borders, snow, snowM) : null;
+    this._farOn = !!far;
+    var draw = far ? far.draw : function (x, y, ch, fg, bg, indoor, group, mark) {
       var sx = x - cam[0], sy = y - cam[1];
       if (sx < 0 || sy < 0 || sx >= z[0] || sy >= z[1]) { return; }
+      if (snow && !indoor && bg) { var sw = snowM[y * LW + x]; if (sw) { bg = WeatherFX.snowTint(bg, snow, sw); if (group) { fg = WeatherFX.snowTint(fg, snow * 0.6, sw); } } }
+      var bg0 = bg;
       if (light && !indoor) {
         var gs = glow && glow[x + "," + y];
         if (gs) {
@@ -532,17 +810,32 @@ var Game = {
           fg = self._lit(fg, gl, gk); bg = self._lit(bg, gl, gk);
         } else { fg = self._lit(fg, light, lightKey); bg = self._lit(bg, light, lightKey); }
       }
+      var i = sy * VW + sx;
+      if (group && bg) {
+        var c = self._rgb(bg);
+        grp[i] = group; raw[i] = bg0; rgb[i * 3] = c[0]; rgb[i * 3 + 1] = c[1]; rgb[i * 3 + 2] = c[2];
+        bg = CLEAR;
+      } else if (grp[i]) {
+        // Something on top of smooth ground (a being, a ship): keep the ground under it unless it brings its own background.
+        if (!bg0 || bg0 === raw[i]) { bg = CLEAR; } else { grp[i] = 0; }
+      }
+      if (self._tiny) {
+        // Colours only. Something standing here (mark) shows as a dot of its own colour.
+        if (mark) { bg = fg; grp[i] = 0; }
+        ch = "";
+      }
       self.display.draw(sx, sy, ch, fg, bg);
     };
 
-    for (var sy = 0; sy < z[1]; sy++) {
+    for (var sy = 0; sy < (far ? 0 : z[1]); sy++) {
       for (var sx = 0; sx < z[0]; sx++) {
         var x = sx + cam[0], y = sy + cam[1];
         var k = x + "," + y;
-        var look;
+        var look, cell = level.cells[k];
         if (level.fog) {
           if (!level.memory[k]) {
-            if (below && !level.cells[k]) {
+            hole = true;
+            if (below && !cell) {
               var bl = this.visible[k] ? Floors.belowLook(level, k) : level.seen[k] ? Sight.dim(level.seen[k]) : null;
               if (bl) { draw(x, y, bl.ch, bl.fg, bl.bg, bl.indoor); }
             }
@@ -551,13 +844,18 @@ var Game = {
           look = this.visible[k] ? level.memory[k] : Sight.dim(level.memory[k]);
           if (borders) { look = this._borderLook(level, x, y, look); }
         } else {
-          if (!level.cells[k]) { continue; }
+          if (!cell) { hole = true; continue; }
+          var roof = roofs && Roofs.cover(level, k, open);
+          if (roof) { var rf = relief ? relief[y * LW + x] : 1; draw(x, y, roof.ch, Terrain.tint(roof.fg, (1 + rf) / 2), Terrain.tint(roof.bg, rf), false); continue; }
           look = this._look(k);
           if (borders) { look = this._borderLook(level, x, y, look); }
         }
-        draw(x, y, look.ch, look.fg, look.bg, look.indoor);
+        if (relief) { var sf = relief[y * LW + x]; if (sf !== 1) { look = { ch: look.ch, fg: Terrain.tint(look.fg, (1 + sf) / 2), bg: Terrain.tint(look.bg, sf), indoor: look.indoor }; } }
+        var bl0 = cell ? Tiles.blend(cell.type) : 0;
+        draw(x, y, bl0 && this.FLAT[look.ch] ? "" : look.ch, look.fg, look.bg, look.indoor, bl0); // flat ground: just its colour
       }
     }
+    this._bgJob = far ? null : { w: VW, h: VH, grp: grp, rgb: rgb, k: level === this.overworld ? 3 : 2, hole: hole };
 
     // The tell for a heavy attack: the cell it will land on glows red (if you can see the attacker).
     var dangers = {};
@@ -573,7 +871,7 @@ var Game = {
     // The cell under the mouse.
     if (this.hover) {
       var hkey = this.hover.join(",");
-      var hl = level.fog ? level.memory[hkey] : (level.cells[hkey] && this._look(hkey));
+      var hl = level.fog ? level.memory[hkey] : (level.cells[hkey] && ((roofs && Roofs.cover(level, hkey, open)) || this._look(hkey)));
       if (hl) {
         var hbg = ROT.Color.toHex(ROT.Color.add(ROT.Color.fromString(hl.bg), [45, 45, 60]));
         draw(this.hover[0], this.hover[1], hl.ch, hl.fg, hbg, hl.indoor);
@@ -599,10 +897,14 @@ var Game = {
     beings.forEach(function (b) {
       if (b !== p && (!b.isAlive() || !this.canPlayerSee(b))) { return; }
       var bkey = b.getX() + "," + b.getY();
+      if (b !== p && roofs && Roofs.cover(level, bkey, open)) { return; } // inside another room, under its roof
       var cell = level.cells[bkey];
-      if (dangers[bkey]) { draw(b.getX(), b.getY(), b.getChar(), b.getColor(), "#b01010", true); return; }
-      draw(b.getX(), b.getY(), b.getChar(), b.getColor(), cell ? cell.bg : null, cell && cell.indoor);
+      if (dangers[bkey]) { draw(b.getX(), b.getY(), b.getChar(), b.getColor(), "#b01010", true, 0, true); return; }
+      draw(b.getX(), b.getY(), b.getChar(), b.getColor(), cell ? cell.bg : null, cell && cell.indoor, 0, true);
     }, this);
+    if (far) { far.done(); }
+    this._mark(cam);
+    WeatherFX.afterRender(level, cam); // clouds on the far zooms; rain, snow, dust and lightning up close
     UI.hud();
     if (typeof MapUI !== "undefined") { MapUI.afterRender(); } // names over places
   }

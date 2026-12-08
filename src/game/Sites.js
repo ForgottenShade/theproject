@@ -24,7 +24,7 @@ var Sites = {
       arch: ["The Arch of Victory", "The Triumphal Gate", "The Arch of Peace"] } }
   },
   WANT: { ruins: 5, crypt: 4, monument: 4 }, // plus one fortress per kingdom
-  SIZE: { fortress: [260, 108], ruins: [220, 84], crypt: [200, 80], monument: [170, 66] },
+  SIZE: { fortress: [200, 200], ruins: [136, 136], crypt: [126, 126], monument: [106, 106] }, // square (cells are square now); about the old areas, the fortress a bit more for its camp
   VAULTS: 2, // levels under a crypt
 
   TILES: {
@@ -270,7 +270,8 @@ var Sites = {
   // A fortress: the star fort, the garrison, the camp outside.
   _fortress: function (level, poi) {
     var W = level.width, H = level.height;
-    var X0 = Math.round(W / 2 - 80) + 12, Y0 = 6, X1 = X0 + 159, Y1 = H - 12;
+    // The star fort (160 x 90) in the upper middle; the road runs south from its gate, the camp beside it.
+    var X0 = Math.round(W / 2 - 80), Y0 = Math.max(6, Math.round(H / 2 - 60)), X1 = X0 + 159, Y1 = Y0 + 89;
     City.setBiome(poi.biome);
     var fort = Castle.build(level.cells, X0, Y0, X1, Y1, { kind: "fortress", outside: level.land.ground, level: level });
     if (!fort) { return false; }
@@ -284,9 +285,9 @@ var Sites = {
     // Camp followers' tents by the road, with a fire.
     var tents = 0;
     for (var t = 0; t < 200 && tents < 7; t++) {
-      var tx = ROT.RNG.getUniformInt(4, X0 - 4), ty = ROT.RNG.getUniformInt(Math.floor(H / 2) - 14, Math.floor(H / 2) + 14);
+      var tx = ROT.RNG.getUniformInt(gx - 30, gx + 30), ty = ROT.RNG.getUniformInt(Y1 + 8, Math.min(H - 6, Y1 + 40));
       var c = level.cells[tx + "," + ty];
-      if (!c || !c.open || Math.abs(ty - Math.floor(H / 2)) < 2) { continue; }
+      if (!c || !c.open || Math.abs(tx - gx) < 3) { continue; }
       this._set(level, tx, ty, tents ? "tent" : "campfire");
       tents++;
     }
@@ -394,7 +395,7 @@ var Sites = {
   // A monument on a plaza, with a shrine, a plaque, a hostel for pilgrims and a pedlar's stall.
   _monument: function (level, poi) {
     var W = level.width, H = level.height, self = this, cx = Math.round(W / 2), cy = Math.round(H / 2), v = poi.variant || "obelisk";
-    var rx = 34, ry = 15;
+    var rx = 30, ry = 22; // a round plaza (square cells)
     this._rect(level, cx - rx, cy - ry, cx + rx, cy + ry, function (x, y) {
       var r = Math.pow((x - cx) / rx, 2) + Math.pow((y - cy) / ry, 2);
       return r <= 1 ? "plaza" : r <= 1.35 ? (ROT.RNG.getUniform() < 0.3 ? "garden" : "plaza") : null;
@@ -407,7 +408,7 @@ var Sites = {
       var fig = ["  O  ", " /|\\ ", "/ | \\", "  |  ", " / \\ ", "#####"];
       fig.forEach(function (row, i) { for (var j = 0; j < row.length; j++) { if (row[j] !== " ") { put(cx - 2 + j, cy - 4 + i, row[j] === "#" ? "monstone" : "statue", row[j] === "#" ? null : row[j]); } } });
     } else if (v === "circle") {
-      for (var a = 0; a < 12; a++) { var ang = a / 12 * Math.PI * 2; put(Math.round(cx + Math.cos(ang) * 14), Math.round(cy + Math.sin(ang) * 6), "menhir"); }
+      for (var a = 0; a < 12; a++) { var ang = a / 12 * Math.PI * 2; put(Math.round(cx + Math.cos(ang) * 13), Math.round(cy + Math.sin(ang) * 11), "menhir"); }
       put(cx, cy, "monstone", "▄");
     } else if (v === "pyramid") {
       for (var st = 0; st < 5; st++) {

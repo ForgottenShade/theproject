@@ -1,5 +1,5 @@
 // Every kind of ground in the game. Each map cell stores { type, ch, fg, bg, passable },
-// built from these definitions with a little random colour variation for texture.
+// built from these definitions with smooth colour variation (two noise layers) for texture.
 var Tiles = {
   // Overworld
   water:    { ch: "~", fg: "#5aa0e8", bg: "#12305a", passable: true,  vary: 18 },
@@ -89,24 +89,70 @@ var Tiles = {
   slipway:   { ch: "\u2550", fg: "#d8b070", bg: "#4a3a26", passable: true, vary: 4 },
   timber:    { ch: "\u2261", fg: "#c89058", bg: "#3a2a1a", passable: false, vary: 6 },
 
-  // Make one cell of a given type. Colours are nudged randomly so large areas look textured.
+  // ---- Colour variation ----
+  // Two layers of smooth noise over the tile's position, blended: a broad one (patches a couple of
+  // dozen tiles across) makes the ground lighter or darker, a finer one (a few tiles across) tints it
+  // warmer or cooler. Neighbouring tiles differ only a little, and the renderer draws gradients
+  // between squares (Game.render), so ground reads as one surface instead of speckle.
+  // Each kind keeps a table of SH x SH shades, made once (quick on big maps).
+  SH: 9,
+  _noise: null,
+  tone: function (x, y) {
+    if (!this._noise) {
+      var st = ROT.RNG.getState();
+      ROT.RNG.setSeed(7741);
+      this._noise = [new ROT.Noise.Simplex(), new ROT.Noise.Simplex()];
+      ROT.RNG.setState(st);
+    }
+    var n = this._noise, S = this.SH - 1;
+    var a = n[0].get(x / 20, y / 20), b = n[1].get(x / 4.5 + 31, y / 4.5 + 57);
+    var q = function (v) { return Math.max(0, Math.min(S, Math.round((v * 1.15 + 1) / 2 * S))); };
+    return q(a) * this.SH + q(b);
+  },
+  shades: function (type) {
+    var t = this[type], sh = t._shades;
+    if (sh && sh.fg === t.fg && sh.bg === t.bg && sh.vary === t.vary) { return sh; }
+    sh = t._shades = [];
+    sh.fg = t.fg; sh.bg = t.bg; sh.vary = t.vary;
+    var S = this.SH - 1, fg = ROT.Color.fromString(t.fg), bg = ROT.Color.fromString(t.bg), v = t.vary;
+    var mix = function (c, a, b, k) {
+      return ROT.Color.toHex([0, 1, 2].map(function (i) {
+        return Math.max(0, Math.min(255, Math.round(c[i] + a * v * k + b * v * 0.4 * k * (i === 0 ? 1 : i === 2 ? -1 : 0.2))));
+      }));
+    };
+    for (var i = 0; i <= S; i++) {
+      for (var j = 0; j <= S; j++) {
+        var a = i / S * 2 - 1, b = j / S * 2 - 1;
+        sh.push([mix(fg, a, b, 0.75), mix(bg, a, b, 0.6)]);
+      }
+    }
+    return sh;
+  },
+
+  // How a tile's background blends with its neighbours when drawn (Game.render): 1 land (natural
+  // ground), 2 water; 0 drawn as a crisp square (buildings, roads, furniture, stairs...). Land only
+  // blends with land and water with water, so shores stay sharp.
+  WATERS: { water: 1, lake: 1, coast: 1, ocean: 1, trench: 1, wriver: 1, wstream: 1, deepwater: 1, triver: 1, tstream: 1,
+    marsh: 1, moat: 1, cpool: 1, tidal: 1, brine: 1, abyss: 1, ford: 1, rapids: 1 },
+  NATURAL: { tree: 1, rock: 1, crag: 1, snowcap: 1, cliff: 1, ridge: 1, limestone: 1, yew: 1, ptree: 1, garden: 1, cgarden: 1, sgarden: 1, hedge: 1 },
+  blend: function (type) {
+    var t = this[type];
+    if (!t) { return 0; }
+    if (t._blend === undefined) {
+      t._blend = this.WATERS[type] ? 2 : (t.open || this.NATURAL[type] || (typeof Biomes !== "undefined" && Biomes.LAND[type])) ? 1 : 0;
+    }
+    return t._blend;
+  },
+
+  // Make one cell of a given type at (x, y). Colours come from the two noise layers above.
   make: function (type, x, y) {
     var t = this[type];
     var cell = { type: type, ch: t.ch, fg: t.fg, bg: t.bg, passable: t.passable, indoor: !!t.indoor };
     if (t.minutes) { cell.minutes = t.minutes; }
     if (t.open) { cell.open = true; }
     if (t.vary) {
-      // 48 shades of each kind, made once and reused (much quicker on big maps).
-      var shades = t._shades;
-      if (!shades || shades.fg !== t.fg || shades.bg !== t.bg) {
-        shades = t._shades = [];
-        shades.fg = t.fg; shades.bg = t.bg;
-        for (var s = 0; s < 48; s++) {
-          shades.push([ROT.Color.toHex(ROT.Color.randomize(ROT.Color.fromString(t.fg), t.vary)),
-            ROT.Color.toHex(ROT.Color.randomize(ROT.Color.fromString(t.bg), Math.round(t.vary / 2)))]);
-        }
-      }
-      var sh = shades[Math.floor(ROT.RNG.getUniform() * 48)];
+      ROT.RNG.getUniform(); // (the old random shade pick: kept so a seed still makes the same world)
+      var sh = this.shades(type)[this.tone(x || 0, y || 0)];
       cell.fg = sh[0];
       cell.bg = sh[1];
     }

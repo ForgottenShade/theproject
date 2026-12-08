@@ -250,7 +250,7 @@ var MapUI = {
         title = poi.name;
         rows = this.placeInfo(poi);
       }
-      var land = Biomes.name(cell.bridgeOver || cell.type) || this.tileName(cell);
+      var land = (cell.sea && Overworld.SEAS[cell.sea] + (cell.depth ? " (" + (cell.depth > 0.75 ? "abyssal" : cell.depth > 0.45 ? "very deep" : "deep") + ")" : "")) || Biomes.name(cell.bridgeOver || cell.type) || this.tileName(cell);
       rows.push({ text: "Land: " + (land || "unknown") + (cell.road ? " (road)" : "") + (cell.type === "wriver" ? " (river)" : cell.type === "wstream" ? " (stream)" : ""), cls: "dim" });
       var mins = cell.road ? L.roadMinutes : cell.minutes || (Tiles[cell.type] && Tiles[cell.type].minutes) || L.minutesPerTurn;
       if (cell.passable) { rows.push({ text: "A step here takes about " + mins + " minutes on foot.", cls: "dim" }); }

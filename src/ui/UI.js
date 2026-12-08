@@ -45,6 +45,7 @@ var UI = {
       this._bar("Food", Math.round(p.satiation), 100, p.satiation <= 25 ? "#d08020" : "#b09030"),
       this._bar("Fatigue", Math.round(p.fatigue), 100, p.fatigue >= 75 ? "#a04080" : "#6060a0"),
       this._chip((Clock.isNight() ? "\u263e " : "\u2600 ") + Clock.text(), "clock"),
+      this._weatherChip(),
       this._chip(this._where())
     );
     if (Game.level && Game.level.social) {
@@ -93,6 +94,16 @@ var UI = {
       el.appendChild(them);
     }
   },
+  // The season, the weather and the wind where you are (src/game/Weather.js). Hover for how it slows travel.
+  _weatherChip: function () {
+    var w = typeof Weather !== "undefined" && Weather.here();
+    if (!w) { return this._chip(typeof Weather !== "undefined" && Weather._ow ? Weather.seasonName() : ""); }
+    var q = Weather.playerPos(), f = Weather.travelFactor(q[0], q[1], typeof Vehicles !== "undefined" && !!Vehicles.ship() && Game.level === Game.overworld);
+    var el = this._chip(Weather.ICONS[w.kind] + " " + Weather.text(w) + " \u00b7 " + w.t + "\u00b0C \u00b7 " + Weather.windText(w) + " \u00b7 " + Weather.seasonName(), "weather");
+    el.title = "Travel " + (f > 1.01 ? Math.round((f - 1) * 100) + "% slower in this weather" : "at the usual pace") + (w.snow > 1 ? "; snow on the ground " + Math.round(w.snow) + " cm" : "") + ".";
+    return el;
+  },
+
   _where: function () {
     var l = Game.level;
     if (!l) { return ""; }
@@ -109,7 +120,7 @@ var UI = {
     // On the world map: the kind of land you're standing on (or the town / dungeon's land).
     var c = Game.player && l.cells[Game.player.getX() + "," + Game.player.getY()];
     var poi = c && Game.poiAt(Game.player.getX(), Game.player.getY());
-    var land = Biomes.name(poi && poi.biome ? poi.biome : c && (c.bridgeOver || c.type));
+    var land = c && c.sea && !(poi && poi.biome) ? Overworld.SEAS[c.sea] : Biomes.name(poi && poi.biome ? poi.biome : c && (c.bridgeOver || c.type));
     return "World map" + (land ? " \u00b7 " + land : c && c.type === "wriver" ? " \u00b7 River" : c && c.type === "wstream" ? " \u00b7 Stream" : "");
   },
 
@@ -289,6 +300,8 @@ var Menu = {
     document.getElementById("menu-controls").addEventListener("click", function () {
       var c = document.getElementById("menu-help");
       c.hidden = !c.hidden;
+      if (!c.hidden) { Keys.render(c); } // the key list, rebindable (src/ui/Keys.js)
+      self.el.classList.toggle("keys-open", !c.hidden);
     });
     document.getElementById("menu-quit").addEventListener("click", function () { window.close(); });
     document.getElementById("tab-game").addEventListener("click", function () { self.tab("game"); });
@@ -310,6 +323,8 @@ var Menu = {
     document.getElementById("menu-title").textContent = Game.running ? "Paused" : "The Project";
     document.getElementById("menu-new").textContent = Game.running ? "New world" : "Enter the world";
     document.getElementById("opt-dev").checked = Dev.on;
+    document.getElementById("menu-help").hidden = true;
+    this.el.classList.remove("keys-open");
     this.tab("game");
     this.el.hidden = false;
     document.getElementById(Game.running ? "menu-resume" : "menu-new").focus();

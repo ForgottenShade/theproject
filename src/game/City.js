@@ -1,5 +1,5 @@
 // The capital city (Town.generate for a capital): a planned city instead of a scattered town.
-// The castle stands at the top middle; the central square lies outside its gate, with a fountain and
+// The castle stands at the top middle (in the middle on a square map); the central square lies outside its gate, with a fountain and
 // market stalls. Round the square the streets curve: ring roads (wobbly ellipses) one inside the other,
 // with lanes between them, joined by side streets that bend as they go out. A few roads run straight:
 // the avenues west, east and south from the square, and two diagonals to the south-west and south-east.
@@ -86,9 +86,13 @@ var City = {
     var put = function (x, y, type) { cells[x + "," + y] = Tiles.make(type, x, y); };
     var fill = function (x0, y0, x1, y1, type) { for (var x = x0; x <= x1; x++) { for (var y = y0; y <= y1; y++) { put(x, y, type); } } };
 
-    // The castle at the top middle with a ring road round it; the square in front of its gate.
-    var cw = Math.round(W * 0.22), chh = Math.round(H * 0.3);
-    var x0 = Math.floor(W / 2 - cw / 2), y0 = core.top + 6, x1 = x0 + cw - 1, y1 = y0 + chh - 1;
+    // The castle with a ring road round it; the square in front of its gate.
+    // Its size goes by the map's area, not its shape (a 566 x 198 map gave 125 x 59). On a wide map it
+    // stands at the top of the core; on a tall or square one the city rings it on every side, so it moves
+    // down until the middle of the rings (the square) is near the middle of the map.
+    var side = Math.sqrt(W * H), cw = Math.round(side * 0.373), chh = Math.round(side * 0.177);
+    var y0 = Math.max(core.top + 6, Math.round((core.top + core.bottom) / 2 + 8 - chh - 13));
+    var x0 = Math.floor(W / 2 - cw / 2), x1 = x0 + cw - 1, y1 = y0 + chh - 1;
     var cx = Math.floor((x0 + x1) / 2);
     var sw = R(48, 58), sh = R(16, 20);
     var square = { left: cx - Math.floor(sw / 2), right: cx - Math.floor(sw / 2) + sw - 1, top: y1 + 4, bottom: y1 + 3 + sh };
@@ -100,7 +104,8 @@ var City = {
     // Rings: concentric wobbly ellipses round the square (the same wobble for all, so the side
     // streets between them meet them). Their spacing leaves room for two rows of houses.
     var outer = Math.min((core.right - core.left) / 2 - 14, 186);
-    var q = Math.min(0.37, ((core.bottom - core.top) / 2 - 10) / outer);
+    // q flattens the rings to fit the map: wide maps get flat ellipses, square ones (nearly) circles.
+    var q = Math.min(1, ((core.bottom - core.top) / 2 - 10) / outer);
     var noise = new ROT.Noise.Simplex(), seed = R(0, 1000);
     var wob = function (a) { return 1 + 0.07 * noise.get(Math.cos(a) * 1.3 + seed, Math.sin(a) * 1.3) + 0.03 * noise.get(Math.cos(a) * 4 + seed, Math.sin(a) * 4 + 9); };
     var at = function (r, a) { var w = wob(a); return [cx + r * w * Math.cos(a), cy + r * q * w * Math.sin(a)]; };
@@ -152,8 +157,9 @@ var City = {
       ring(r, 2, 2);
       if (k + 1 < rings.length) {
         var rn = rings[k + 1], mid = (r + rn) / 2;
-        // On the east and west sides the rings are far apart (in squares): a lane between them there.
-        ring(mid, 1, 1, true);
+        // Where the rings are far apart (in squares) a lane runs between them: on a flat ellipse only on
+        // the east and west sides, on a round city all the way round.
+        ring(mid, 1, 1, q < 0.6);
         var n = Math.max(6, Math.round(2 * Math.PI * rn / 52)), off = ROT.RNG.getUniform() * Math.PI * 2;
         for (var i = 0; i < n; i++) { spoke(r, rn, off + i * 2 * Math.PI / n, (ROT.RNG.getUniform() - 0.5) * 0.5, 2, 2); }
       }
