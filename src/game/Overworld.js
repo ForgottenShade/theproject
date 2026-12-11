@@ -1,24 +1,59 @@
-// The overworld: terrain grown with cellular automata (ROT.Map.Cellular).
-//   layer 1 decides land vs water: two continents (west and east), bays bitten out by the automaton, small lakes,
-//   layer 2 raises some land into hills,
-//   layer 3 pushes the highest hills up into mountains (which can't be crossed).
-//   Then rivers and streams: springs in the hills by the mountains run down to the nearest sea or
-//   lake (cheapest path over lumpy ground, so they wind); where three streams meet, or a stream meets a river, it's a river.
+// The overworld: terrain from plate tectonics (src/game/Tectonics.js), then rivers and streams:
+// springs in the hills run down to the nearest sea or lake (cheapest path over lumpy ground, so they
+// wind); where three streams meet, or a stream meets a river, it's a river.
 // Then the political map:
-//   - 3 factions. Each has a capital (Ω, a big town with a castle) far from the other capitals,
-//     and 3 regional towns (⌂) around it.
+//   - Kingdoms scale with the land: each landmass big enough holds one for about every KINGDOM_LAND
+//     squares of land fit to build on (MAX_PER_LAND at most), and a kingdom keeps to its landmass.
+//     Each has a capital (Ω, a big town with a castle) in the middle of its share of the land,
+//     2-5 regional towns (⌂) and a handful of hamlets and crossroads inns.
 //   - Roads (cheapest paths, preferring plains, reusing roads already built) join every regional
-//     town to its capital, and the capitals to each other.
-//   - Every cell belongs to the faction of the nearest town (walking distance, mountains count).
-//   - Two dungeons go far away from the towns (one holds the ananas), and five more lie a short walk from regional towns.
+//     town to its capital, each capital to its nearest capitals on the same landmass, and each hamlet
+//     to the nearest place of its kingdom. Crossroads inns stand where roads meet.
+//   - Borders: every holding claims the land round it out to its reach (REACH: capitals furthest,
+//     hamlets least). Hills, rivers and above all mountains use up the reach faster, so borders follow
+//     ridges and rivers; the sea is only claimed near a port. Land nobody reaches is unclaimed.
+//   - Two dungeons go far away from the towns (one holds the ananas), and more lie a short walk from regional towns.
 // The economy (goods, population, caravans, taxes) lives in src/systems/Economy.js.
 var Overworld = {
-  FACTIONS: 3,
-  TOWNS_PER_FACTION: 3, // regional towns, besides the capital
+  FACTIONS: 3,          // (how many the last world made)
+  KINGDOM_LAND: 500,    // squares (x S x S) of building land per kingdom
+  MIN_KINGDOM_LAND: 150, // a landmass smaller than this (x S x S) has no kingdom
+  MAX_PER_LAND: 5,
+  MAX_FACTIONS: 10,
+  TOWN_LAND: 160,       // squares (x S x S) of a kingdom's land per regional town
+  // How far each kind of holding's claim reaches over open plains (x S), and over the sea from a port.
+  REACH: { capital: 15, town: 9, hamlet: 4.5, crossroads: 4, sea: 2.5 },
+  // Fiefs (sub-factions): a kingdom with at least FIEF_LAND (x S x S) squares of land and a regional
+  // town to seat a lord splits in two; with 1.6 times that and 2+ regional towns, in three. The land
+  // between the seats is shared out by the cheapest way to it, where a river costs FIEF_COST.wriver
+  // steps to cross, so the borders between fiefs run along rivers and streams wherever there are any.
+  FIEF_LAND: 430,
+  FIEF_CROWN: 1.3, // (the crown's land costs this much more to spread over, so the capital's fief doesn't swallow the rest)
+  FIEF_COST: { wriver: 90, wbridge: 90, wstream: 30, hill: 1.3, mountain: 3, water: 3 },
+  // What a step costs out of the reach, by the land stepped onto (anything else costs 1).
+  CLAIM_COST: { hill: 1.6, mountain: 5, pass: 2.5, wriver: 2.5, wstream: 1.3, wbridge: 1, marsh: 1.4 },
   EXTRA_DUNGEONS: 5,
-  DUNGEON_NAMES: ["The Sunken Crypt", "Goblin Warren", "The Barrow", "The Drowned Vault", "The Rat King's Tunnels", "The Hollow Hill", "Bandit Caves", "The Black Well"],
+  DUNGEON_NAMES: ["The Sunken Crypt", "Goblin Warren", "The Barrow", "The Drowned Vault", "The Rat King's Tunnels", "The Hollow Hill", "Bandit Caves", "The Black Well",
+    "The Weeping Pit", "Serpent Hole", "The Bone Cellars", "The Smugglers' Den", "The Old Cistern", "Gravel Deeps", "The Mould Halls", "The Sinkhole",
+    "Kobold Burrows", "The Forgotten Tomb", "The Echoing Mine", "The Toad Grotto"],
   TOWN_NAMES: ["Maracay", "Valencia", "Barquisimeto", "Merida", "Cumana", "Coro", "Barinas", "Maturin",
-    "San Cristobal", "Puerto Cabello", "Los Teques", "Carora", "Tucupita", "Guanare", "El Tocuyo", "Calabozo"],
+    "San Cristobal", "Puerto Cabello", "Los Teques", "Carora", "Tucupita", "Guanare", "El Tocuyo", "Calabozo",
+    "Acarigua", "Upata", "Cabimas", "Ciudad Bolivar", "Punto Fijo", "San Fernando", "Valera", "Trujillo",
+    "Puerto Ayacucho", "La Asuncion", "Porlamar", "Barcelona", "Guatire", "Charallave", "San Carlos", "Tinaquillo",
+    "Ocumare", "Rubio", "El Vigia", "Tovar", "Ejido", "Bocono", "Quibor", "Siquisique",
+    "Araure", "Ospino", "Zaraza", "Altagracia", "Caripe", "Carupano", "Rio Caribe", "Guiria",
+    "Clarines", "Anaco", "El Tigre", "Cantaura", "Aragua", "Mucuchies", "Timotes", "Escuque",
+    "Tucacas", "Chichiriviche", "Higuerote", "Choroni", "Petare", "Baruta", "Cagua", "Turmero"],
+  // Hamlets and crossroads (more come from hamletName when these run out).
+  SMALL_NAMES: ["Millbrook", "Oakhollow", "Ridgeway", "Fernside", "Stonecross", "Willowmere", "Brackenfield", "Highmoor",
+    "Ashford", "Thornbury", "Hazelwick", "Crowmere", "Elmstead", "Redhill", "Coldwell", "Blackthorn",
+    "Barrowby", "Hollins", "Marlow End", "Fallowfield", "Greystone", "Whitford", "Bramblegate", "Larkholm",
+    "Rookdale", "Sallow Green", "Kettleby", "Dunmore", "Heathcote", "Pennywell", "Mossgill", "Foxley"],
+  hamletName: function () {
+    var a = ["Oak", "Mill", "Stone", "Fern", "Ash", "Bram", "Wil", "High", "Low", "Red", "Black", "Cold", "Elm", "Thorn", "Hazel", "Crow", "Moss", "Fox", "Wolf", "Hare"],
+      b = ["brook", "hollow", "ridge", "side", "cross", "mere", "field", "moor", "ford", "stead", "wick", "ton", "by", "holm", "dale", "well", "gate", "ley"];
+    return ROT.RNG.getItem(a) + ROT.RNG.getItem(b);
+  },
 
   generate: function (W, H) {
     for (var attempt = 0; attempt < 40; attempt++) {
@@ -73,72 +108,118 @@ var Overworld = {
     this.tect = T;
     this._seas(cells, ty, W, H, S, T, KEYS); // coastal waters, deep ocean and trenches
 
-    // Two continents: the two biggest walkable landmasses. Each must be big enough for kingdoms.
+    // ---- The political map (see the notes at the top) ----
+    // Landmasses: every walkable landmass, biggest first (poi.continent is the index). Kingdoms only
+    // go on the bigger ones, and each kingdom keeps to its own landmass.
     var comps = this._landmasses(cells, W, H);
-    if (comps.length < 2 || comps[0].length < 1000 * S * S || comps[1].length < 400 * S * S) { Overworld.why = 'small continents ' + comps.slice(0, 3).map(function (c) { return c.length; }); return null; }
+    if (!comps.length || comps[0].length < 1000 * S * S) { Overworld.why = 'small continents ' + comps.slice(0, 3).map(function (c) { return c.length; }); return null; }
     var contOf = {};
-    comps.slice(0, 2).forEach(function (comp, ci) { comp.forEach(function (k) { contOf[k] = ci; }); });
-    var spotsOn = [0, 1].map(function (ci) {
-      return comps[ci].filter(function (k) {
-        var q = k.split(",").map(Number);
-        return Tiles[cells[k].type].town && q[0] > 2 && q[1] > 2 && q[0] < W - 3 && q[1] < H - 3;
+    comps.forEach(function (comp, ci) { comp.forEach(function (k) { contOf[k] = ci; }); });
+    var P = function (k) { var i = k.indexOf(","); return [+k.slice(0, i), +k.slice(i + 1)]; };
+    var spotOk = function (k) { var q = P(k); return Tiles[cells[k].type].town && q[0] > 2 && q[1] > 2 && q[0] < W - 3 && q[1] < H - 3; };
+    var spotsOn = comps.map(function (comp, ci) { return comp.length >= self.MIN_KINGDOM_LAND * S * S || ci === 0 ? comp.filter(spotOk) : []; });
+    if (spotsOn[0].length < 700 * S * S) { Overworld.why = 'few town spots'; return null; }
+    var dist2 = function (a, b) { var dx = a[0] - b[0], dy = a[1] - b[1]; return dx * dx + dy * dy; };
+
+    // How many kingdoms each landmass holds: one for about every KINGDOM_LAND squares of land fit to
+    // build on, at least one on any landmass big enough for a kingdom, MAX_PER_LAND at most.
+    var plan = [];
+    spotsOn.forEach(function (sp, ci) {
+      if (sp.length < self.MIN_KINGDOM_LAND * S * S * 0.6) { return; }
+      plan.push({ mass: ci, spots: sp, n: Math.max(1, Math.min(self.MAX_PER_LAND, Math.round(sp.length / (self.KINGDOM_LAND * S * S)))) });
+    });
+    for (var tot = plan.reduce(function (s, p) { return s + p.n; }, 0); tot > this.MAX_FACTIONS; tot--) {
+      plan.slice().sort(function (a, b) { return b.n - a.n; })[0].n--; // too many: the landmass with the most gives one up
+    }
+
+    // Capitals: spread over each landmass (farthest-point seeds, then a few rounds of moving each to
+    // the middle of the land nearest it), so every kingdom gets its own share of the land.
+    // Each kingdom's region: the building land on its landmass nearer its capital than any other.
+    var kingdoms = []; // { capital: key, mass, region: [keys] }
+    plan.forEach(function (p) {
+      var pts = p.spots.map(P), seeds = [];
+      if (p.n === 1) {
+        var mx = 0, my = 0;
+        pts.forEach(function (q) { mx += q[0]; my += q[1]; });
+        seeds.push([mx / pts.length, my / pts.length]);
+      } else {
+        seeds.push(pts[Math.floor(ROT.RNG.getUniform() * pts.length)]);
+        while (seeds.length < p.n) {
+          var bi = 0, bd = -1;
+          for (var i = 0; i < pts.length; i += 2) {
+            var d = Infinity;
+            seeds.forEach(function (s) { d = Math.min(d, dist2(s, pts[i])); });
+            if (d > bd) { bd = d; bi = i; }
+          }
+          seeds.push(pts[bi]);
+        }
+      }
+      var owner = new Int32Array(pts.length);
+      for (var round = 0; round < 6; round++) {
+        var sum = seeds.map(function () { return [0, 0, 0]; });
+        for (var j = 0; j < pts.length; j++) {
+          var best = 0, bd2 = Infinity;
+          for (var s = 0; s < seeds.length; s++) { var d2 = dist2(seeds[s], pts[j]); if (d2 < bd2) { bd2 = d2; best = s; } }
+          owner[j] = best; sum[best][0] += pts[j][0]; sum[best][1] += pts[j][1]; sum[best][2]++;
+        }
+        seeds = sum.map(function (sm, s) { return sm[2] ? [sm[0] / sm[2], sm[1] / sm[2]] : seeds[s]; });
+      }
+      // Each capital: the building spot nearest the middle of its share (with a little wobble).
+      seeds.forEach(function (sd, s) {
+        var region = [], best = null, bd3 = Infinity;
+        for (var j2 = 0; j2 < pts.length; j2++) {
+          if (owner[j2] !== s) { continue; }
+          region.push(p.spots[j2]);
+          var d3 = dist2(sd, pts[j2]) * (0.8 + ROT.RNG.getUniform() * 0.4);
+          if (d3 < bd3) { bd3 = d3; best = p.spots[j2]; }
+        }
+        if (best && region.length >= self.MIN_KINGDOM_LAND * S * S * 0.5) { kingdoms.push({ capital: best, mass: p.mass, region: region }); }
       });
     });
-    if (spotsOn[0].length < 700 * S * S || spotsOn[1].length < 300 * S * S) { Overworld.why = 'few town spots'; return null; }
-    var spots = spotsOn[0].concat(spotsOn[1]);
-
-    // Kingdoms: the bigger continent holds the first two (the home kingdom among them), the other the third.
-    var homeOf = [0, 0, 1];
-    // Capitals: spread out, each as far as possible from the others on its continent.
-    var capitals = [];
-    for (var cf = 0; cf < this.FACTIONS; cf++) {
-      var mine = spotsOn[homeOf[cf]], rivals = capitals.filter(function (c2, i2) { return homeOf[i2] === homeOf[cf]; });
-      if (!rivals.length) {
-        // Alone on its continent: somewhere in the middle of it.
-        var mx = 0, my = 0;
-        mine.forEach(function (k) { var q = k.split(",").map(Number); mx += q[0]; my += q[1]; });
-        mx /= mine.length; my /= mine.length;
-        var near = mine.filter(function (k) { var q = k.split(",").map(Number); return Math.abs(q[0] - mx) < 30 * S && Math.abs(q[1] - my) < 10 * S; });
-        capitals.push(rnd(near.length ? near : mine));
-        continue;
-      }
-      var best = null, bestScore = -1;
-      for (var i = 0; i < mine.length; i += S) {
-        var score = Math.min.apply(null, rivals.map(function (c) { return self._cheb(c, mine[i]); })) + ROT.RNG.getUniform() * 8 * S;
-        if (score > bestScore) { bestScore = score; best = mine[i]; }
-      }
-      capitals.push(best);
-    }
-    for (var a = 0; a < capitals.length; a++) {
-      for (var b = a + 1; b < capitals.length; b++) { if (this._cheb(capitals[a], capitals[b]) < 30 * S) { Overworld.why = Overworld.why || 'step 2'; return null; } }
+    if (kingdoms.length < 3 || kingdoms[0].mass !== 0) { Overworld.why = Overworld.why || 'no home kingdom'; return null; }
+    for (var a = 0; a < kingdoms.length; a++) {
+      for (var b = a + 1; b < kingdoms.length; b++) { if (this._cheb(kingdoms[a].capital, kingdoms[b].capital) < 18 * S) { Overworld.why = Overworld.why || 'capitals too close'; return null; } }
     }
 
-    // Regional towns around each capital: 10-26 squares away, nearer their own capital than any
-    // other, and not too close to another town.
-    var towns = capitals.map(function (c, f) { return { key: c, faction: f, capital: true }; });
-    for (var f = 0; f < capitals.length; f++) {
-      var cand = spotsOn[homeOf[f]].filter(function (k) {
-        var d = self._cheb(k, capitals[f]);
-        if (d < 10 * S || d > 26 * S) { return false; }
-        for (var o = 0; o < capitals.length; o++) { if (o !== f && homeOf[o] === homeOf[f] && self._cheb(k, capitals[o]) <= d + 4 * S) { return false; } }
-        return true;
-      });
-      for (var n = 0; n < this.TOWNS_PER_FACTION; n++) {
-        cand = cand.filter(function (k) { return towns.every(function (t) { return self._cheb(t.key, k) >= 9 * S; }); });
-        if (!cand.length) { Overworld.why = Overworld.why || 'step 3'; return null; }
-        // Towns like water: half the time, pick a spot beside a river or a stream if there is one.
+    // Regional towns: 9-24 squares from their capital, in its region, 9 squares or more from any
+    // other town; one per TOWN_LAND squares of the region (2-5). Each kingdom's first regional town is
+    // a sea port if it can be (ships, src/systems/Vehicles.js); half the others like a river or stream.
+    var towns = [];
+    var allKeys = function () { return towns.map(function (t) { return t.key; }); };
+    var farFromAll = function (k, d) { return towns.every(function (t) { return self._cheb(t.key, k) >= d; }); };
+    kingdoms.forEach(function (kg, f) {
+      towns.push({ key: kg.capital, faction: f, capital: true });
+      kg.size = Math.max(2, Math.min(5, Math.round(kg.region.length / (self.TOWN_LAND * S * S))));
+    });
+    kingdoms.forEach(function (kg, f) {
+      var cand = kg.region.filter(function (k) { var d = self._cheb(k, kg.capital); return d >= 9 * S && d <= 24 * S; });
+      for (var n = 0; n < kg.size; n++) {
+        cand = cand.filter(function (k) { return farFromAll(k, 9 * S); });
+        if (!cand.length) { break; }
         var wet = cand.filter(function (k) { return self._byWater(cells, k); });
-        // Each kingdom's first regional town is a sea port if it can be (ships, src/systems/Vehicles.js).
         if (n === 0) {
-          var coast = cand.filter(function (k) { var sh = Biomes.shoreNear(cells, k.split(",").map(Number), 2 * S); return sh && sh.kind === "sea"; });
+          var coast = cand.filter(function (k) { var sh = Biomes.shoreNear(cells, P(k), 2 * S); return sh && sh.kind === "sea"; });
           if (coast.length) { towns.push({ key: rnd(coast), faction: f, capital: false, port: true }); continue; }
         }
         towns.push({ key: rnd(wet.length && ROT.RNG.getUniform() < 0.5 ? wet : cand), faction: f, capital: false });
       }
-    }
+    });
+    if (!towns.some(function (t) { return !t.capital && t.faction === 0; }) ||
+      kingdoms.some(function (kg, f) { return !towns.some(function (t) { return !t.capital && t.faction === f; }); })) { Overworld.why = Overworld.why || 'step 3'; return null; }
+    // Hamlets: a few houses round an inn, out in the country between the towns (5+ squares from any
+    // other place, at most 28 from the capital). (Crossroads come after the roads.)
+    kingdoms.forEach(function (kg, f) {
+      var want = kg.size + 1 + Math.floor(ROT.RNG.getUniform() * 3);
+      var cand = kg.region.filter(function (k) { return self._cheb(k, kg.capital) <= 28 * S && !cells[k].road; });
+      for (var n = 0; n < want; n++) {
+        cand = cand.filter(function (k) { return farFromAll(k, 5 * S); });
+        if (!cand.length) { break; }
+        towns.push({ key: rnd(cand), faction: f, capital: false, small: "hamlet" });
+      }
+    });
 
     // The home town (Caracas) is a regional town of the first faction; you start a few steps away.
-    var home = towns.filter(function (t) { return !t.capital && t.faction === 0; })[0];
+    var home = towns.filter(function (t) { return !t.capital && !t.small && t.faction === 0; })[0];
     var fromHome = this._distances(cells, home.key, W, H);
     var near = Object.keys(fromHome).filter(function (k) {
       return fromHome[k] >= 3 * S && fromHome[k] <= 6 * S && Tiles[cells[k].type].town && towns.every(function (tw) { return tw.key !== k; });
@@ -146,13 +227,13 @@ var Overworld = {
     if (!near.length) { Overworld.why = Overworld.why || 'step 4'; return null; }
     var startKey = rnd(near);
 
-    // Two dungeons, far from all towns and from each other.
-    var placed = towns.map(function (t) { return t.key; });
-    // (on your continent: there's no way across the sea yet)
+    // Two dungeons on your landmass, far from all towns and from each other.
+    var placed = allKeys();
     var far = function () {
       var best = null, bestScore = -1, home0 = spotsOn[0];
       for (var i = 0; i < home0.length; i += 3) {
-        var score = Math.min.apply(null, placed.map(function (pk) { return self._cheb(pk, home0[i]); }));
+        var score = Infinity, q = P(home0[i]);
+        for (var pi = 0; pi < placed.length && score > 0; pi++) { var pq = P(placed[pi]); score = Math.min(score, Math.max(Math.abs(pq[0] - q[0]), Math.abs(pq[1] - q[1]))); }
         score = Math.min(score, 30 * S) + ROT.RNG.getUniform() * 6 * S;
         if (score > bestScore) { bestScore = score; best = home0[i]; }
       }
@@ -162,11 +243,12 @@ var Overworld = {
     var dungeon1 = far(), dungeon2 = far();
     if (this._cheb(dungeon1, startKey) < 6 * S) { Overworld.why = Overworld.why || 'step 5'; return null; }
 
-    // More dungeons, each a short walk (5-12 squares) from a regional town, so every town has one
-    // within reach (travelling adventurers sell maps of the nearest one).
+    // More dungeons, each a short walk (5-12 squares) from a regional town, so towns have one
+    // within reach (travelling adventurers sell maps of the nearest one): about one for every two towns.
     var extra = [];
-    var regional = towns.filter(function (t) { return !t.capital; });
-    for (var e = 0; e < this.EXTRA_DUNGEONS && regional.length; e++) {
+    var regional = towns.filter(function (t) { return !t.capital && !t.small; });
+    var nExtra = Math.max(this.EXTRA_DUNGEONS, Math.ceil(regional.length * 0.6));
+    for (var e = 0; e < nExtra && regional.length; e++) {
       var t = regional.splice(Math.floor(ROT.RNG.getUniform() * regional.length), 1)[0];
       var near5 = spotsOn[contOf[t.key]].filter(function (k) {
         var d = self._cheb(k, t.key);
@@ -178,31 +260,34 @@ var Overworld = {
       extra.push(dk);
     }
 
-    // Names: Caracas for home, the rest from the list.
-    var names = this.TOWN_NAMES.slice();
-    var takeName = function () { return names.splice(Math.floor(ROT.RNG.getUniform() * names.length), 1)[0]; };
+    // Names: Caracas for home, the rest from the lists.
+    var names = this.TOWN_NAMES.slice(), small = this.SMALL_NAMES.slice();
+    var takeName = function (list) { return list.length ? list.splice(Math.floor(ROT.RNG.getUniform() * list.length), 1)[0] : Overworld.hamletName(); };
     var pois = {};
     var put = function (key, type, poi) {
-      var q = key.split(",").map(Number);
+      var q = P(key);
       poi.biome = poi.biome || cells[key].type; // what the land is like there (towns are built to match)
+      var road = cells[key].road;
       cells[key] = Tiles.make(type, q[0], q[1]);
+      if (road) { cells[key].road = true; } // (a crossroads stays part of the road)
       pois[key] = poi;
       poi.pos = q;
     };
-    var townPois = towns.map(function (t, i) {
-      var poi = { kind: "town", name: t === home ? "Caracas" : takeName(), faction: t.faction, capital: t.capital, index: i, continent: contOf[t.key] };
-      put(t.key, t.capital ? "capital" : "town", poi);
+    var townPois = [];
+    var addTown = function (t) {
+      var poi = { kind: "town", name: t === home ? "Caracas" : takeName(t.small ? small : names), faction: t.faction, capital: t.capital, index: townPois.length, continent: contOf[t.key] };
+      if (t.small) { poi.small = t.small; }
+      put(t.key, t.capital ? "capital" : t.small || "town", poi);
+      townPois.push(poi);
       return poi;
-    });
-    Biomes.farmland(cells, townPois, S); // fields round the towns
-    townPois.forEach(function (t) { t.shore = Biomes.shoreNear(cells, t.pos, 3 * S); });
+    };
+    towns.forEach(addTown);
     put(dungeon1, "entrance", { kind: "dungeon", name: "Pedro's Cellar", ananas: true });
     put(dungeon2, "entrance", { kind: "dungeon", name: "The Old Mine", ananas: false });
     var dnames = this.DUNGEON_NAMES.slice();
     extra.forEach(function (k) {
-      put(k, "entrance", { kind: "dungeon", name: dnames.splice(Math.floor(ROT.RNG.getUniform() * dnames.length), 1)[0], ananas: false });
+      put(k, "entrance", { kind: "dungeon", name: dnames.length ? dnames.splice(Math.floor(ROT.RNG.getUniform() * dnames.length), 1)[0] : "The Deep Hole", ananas: false });
     });
-    Object.keys(pois).forEach(function (k) { if (pois[k].continent === undefined) { pois[k].continent = contOf[k]; } });
 
     var level = {
       name: "overworld",
@@ -218,22 +303,17 @@ var Overworld = {
       beings: [],
       pois: pois,
       towns: townPois,
-      start: startKey.split(",").map(Number),
-      entrance: dungeon1.split(",").map(Number), // the dungeon with the ananas
-      town: home.key.split(",").map(Number)      // the home town next to the start
+      factionCount: kingdoms.length,
+      start: P(startKey),
+      entrance: P(dungeon1), // the dungeon with the ananas
+      town: P(home.key)      // the home town next to the start
     };
 
-    // Roads: each regional town to its capital, then the capitals to each other.
-    var roads = [];
-    townPois.forEach(function (t) {
-      if (!t.capital) { roads.push([t, townPois[t.faction]]); }
-    });
-    for (var c1 = 0; c1 < this.FACTIONS; c1++) {
-      for (var c2 = c1 + 1; c2 < this.FACTIONS; c2++) { roads.push([townPois[c1], townPois[c2]]); }
-    }
-    roads.forEach(function (r) {
-      var path = Overworld.cheapestPath(level, r[0].pos, r[1].pos, Overworld.buildCost);
-      if (!path) { return; }
+    // Roads: each regional town to its capital, each capital to the two nearest capitals on its
+    // landmass, each hamlet to the nearest town (or road-side place) of its kingdom.
+    var road = function (from, to) {
+      var path = Overworld.cheapestPath(level, from.pos, to.pos, Overworld.buildCost);
+      if (!path) { return false; }
       path.forEach(function (p) {
         var k = p[0] + "," + p[1];
         if (!pois[k] && !cells[k].road) {
@@ -244,11 +324,63 @@ var Overworld = {
           if (level._costCache && level._costCache.fn === Overworld.buildCost) { level._costCache[p[1] * W + p[0]] = Overworld.buildCost(cells[k]); } // the new road is cheap now
         }
       });
+      return true;
+    };
+    var capitalOf = function (t) { return townPois[t.faction]; };
+    townPois.forEach(function (t) { if (!t.capital && !t.small) { road(t, capitalOf(t)); } });
+    var joined = {};
+    townPois.filter(function (t) { return t.capital; }).forEach(function (c) {
+      townPois.filter(function (o) { return o.capital && o !== c && o.continent === c.continent; })
+        .sort(function (p, q) { return dist2(p.pos, c.pos) - dist2(q.pos, c.pos); }).slice(0, 2).forEach(function (o) {
+          var id = Math.min(c.index, o.index) + ":" + Math.max(c.index, o.index);
+          if (!joined[id]) { joined[id] = true; road(c, o); }
+        });
     });
-    if (townPois.some(function (t) { return !Overworld.cheapestPath(level, t.pos, townPois[t.faction].pos, Overworld.travelCost); })) { Overworld.why = Overworld.why || 'step 6'; return null; }
+    townPois.forEach(function (t) {
+      if (!t.small) { return; }
+      var to = townPois.filter(function (o) { return o !== t && o.faction === t.faction && (!o.small || o.index < t.index); })
+        .sort(function (p, q) { return dist2(p.pos, t.pos) - dist2(q.pos, t.pos); })[0];
+      road(t, to);
+    });
+    // Crossroads: an inn where roads meet (or, failing that, half-way along a long road), out
+    // between the towns of a kingdom: 1-2 per kingdom.
+    var roadAt = function (x, y) { var c = cells[x + "," + y]; return c && c.road ? 1 : 0; };
+    kingdoms.forEach(function (kg, f) {
+      var want = 1 + (ROT.RNG.getUniform() < 0.5 ? 1 : 0), inRegion = {};
+      kg.region.forEach(function (k) { inRegion[k] = true; });
+      var cand = [], junctions = [];
+      Object.keys(inRegion).forEach(function (k) {
+        if (!cells[k].road || pois[k] || !Tiles[cells[k].type] || cells[k].type === "wbridge") { return; }
+        var q = P(k), dirs = 0;
+        for (var d = 0; d < 8; d++) { dirs += roadAt(q[0] + ROT.DIRS[8][d][0], q[1] + ROT.DIRS[8][d][1]); }
+        cand.push(k);
+        if (dirs >= 3) { junctions.push(k); }
+      });
+      for (var n = 0; n < want; n++) {
+        var ok = function (k) { return !pois[k] && townPois.every(function (o) { return self._cheb(o.pos.join(","), k) >= 4 * S; }); };
+        var list = junctions.filter(ok);
+        if (!list.length) { list = cand.filter(ok); }
+        if (!list.length) { break; }
+        var ck = rnd(list), q2 = P(ck);
+        var under = "plain"; // the land round the road, for the look of the place
+        for (var d2 = 0; d2 < 8; d2++) { var nc = cells[(q2[0] + ROT.DIRS[8][d2][0]) + "," + (q2[1] + ROT.DIRS[8][d2][1])]; if (nc && !nc.road && Tiles[nc.type] && Tiles[nc.type].town) { under = nc.type; break; } }
+        cells[ck] = Tiles.make(under, q2[0], q2[1]);
+        cells[ck].road = true;
+        addTown({ key: ck, faction: f, capital: false, small: "crossroads" });
+      }
+    });
+    if (townPois.some(function (t) { return !Overworld.cheapestPath(level, t.pos, capitalOf(t).pos, Overworld.travelCost); })) { Overworld.why = Overworld.why || 'step 6'; return null; }
+    Biomes.farmland(cells, townPois.filter(function (t) { return !t.small; }), S); // fields round the towns
+    Biomes.farmland(cells, townPois.filter(function (t) { return t.small; }), Math.max(1, S / 2)); // (a few round the hamlets)
+    townPois.forEach(function (t) { t.shore = Biomes.shoreNear(cells, t.pos, 3 * S); });
+    Object.keys(pois).forEach(function (k) { if (pois[k].continent === undefined) { pois[k].continent = contOf[k]; } });
+    this.FACTIONS = kingdoms.length;
 
-    // Territory: every cell belongs to the faction of the nearest town (8-way steps over any ground).
-    level.owner = this._territory(cells, townPois, W, H);
+    // Territory: each holding claims the land round it out to its reach (Overworld.REACH), less far
+    // over hills, rivers and mountains; the sea only near a port. Unclaimed land between.
+    level.owner = this._territory(level, townPois, S);
+    // Fiefs: the bigger kingdoms are split between 2-3 lords, along rivers where it can be.
+    this._fiefs(level, townPois, S);
     level._costCache = null;
     // Terrain landmarks (src/game/Landmarks.js): volcanoes, canyons, caves, waterfalls...
     Landmarks.place(level, T, S).forEach(function (lm) { lm.continent = lm.mass; });
@@ -627,23 +759,287 @@ var Overworld = {
     };
   },
 
-  // Multi-source breadth-first search from every town over all cells: "x,y" -> faction index.
-  _territory: function (cells, towns, W, H) {
-    var N = W * H, KEYS = this.keys(W, H), own = new Int8Array(N).fill(-1), q = new Int32Array(N), qt = 0;
-    towns.forEach(function (t) { var k = t.pos[1] * W + t.pos[0]; own[k] = t.faction; q[qt++] = k; });
-    for (var qh = 0; qh < qt; qh++) {
-      var j = q[qh], x = j % W, y = (j - x) / W;
-      for (var d = 0; d < 8; d++) {
-        var nx = x + ROT.DIRS[8][d][0], ny = y + ROT.DIRS[8][d][1];
-        if (nx < 0 || ny < 0 || nx >= W || ny >= H) { continue; }
-        var n = ny * W + nx;
-        if (own[n] < 0) { own[n] = own[j]; q[qt++] = n; }
-      }
+  // Borders. Each holding (capital, town, hamlet, crossroads) claims the land round it out to its
+  // reach (REACH x S over plains). A step costs CLAIM_COST by the land stepped onto (hills, rivers,
+  // and mountains most: borders follow ridges and rivers), x1.41 on the diagonal. Only a holding on
+  // the shore claims water, out to REACH.sea, and a claim never steps from water back onto land or
+  // onto another landmass, so a kingdom stays on its own. Where two claims overlap, the land goes to
+  // the one with the most reach to spare (the smallest share of its reach used). "x,y" -> faction
+  // index; unclaimed land has none.
+  _territory: function (level, towns, S) {
+    var W = level.width, H = level.height, cells = level.cells, N = W * H, KEYS = this.keys(W, H), self = this;
+    var mass = new Int32Array(N).fill(-1), kind = new Uint8Array(N), step = new Float32Array(N);
+    this._landmasses(cells, W, H).forEach(function (m, mi) { m.forEach(function (k) { var i = k.indexOf(","); mass[+k.slice(i + 1) * W + +k.slice(0, i)] = mi; }); });
+    for (var i = 0; i < N; i++) {
+      var c = cells[KEYS[i]], t = Tiles[c.type] || {};
+      if (c.type === "water" || c.type === "lake") { kind[i] = 2; step[i] = 1; continue; } // water
+      kind[i] = 1;
+      step[i] = this.CLAIM_COST[c.type] || (t.peak || !c.passable ? this.CLAIM_COST.mountain : t.elev === "hill" ? this.CLAIM_COST.hill : 1);
     }
+    var best = new Float32Array(N).fill(2), own = new Int16Array(N).fill(-1);
+    var dist = new Float64Array(N).fill(Infinity), touched = [];
+    towns.forEach(function (t) {
+      var R = (t.capital ? self.REACH.capital : t.small ? self.REACH[t.small] : self.REACH.town) * S;
+      var seaR = !t.small && t.shore ? self.REACH.sea * S : 0;
+      var start = t.pos[1] * W + t.pos[0], home = mass[start], tx = t.pos[0], ty = t.pos[1], wetMax = 0;
+      if (seaR) {
+        // Out to sea only off its own shore: no further from the town than its shore plus the sea reach.
+        var shoreD = Infinity;
+        for (var r0 = 1; r0 <= 3 * S + 1 && shoreD === Infinity; r0++) {
+          for (var ex = -r0; ex <= r0; ex++) { for (var ey = -r0; ey <= r0; ey++) {
+            var sx = tx + ex, sy = ty + ey;
+            if ((Math.abs(ex) === r0 || Math.abs(ey) === r0) && sx >= 0 && sy >= 0 && sx < W && sy < H && kind[sy * W + sx] === 2) { shoreD = r0; }
+          } }
+        }
+        wetMax = shoreD === Infinity ? 0 : shoreD + seaR;
+        if (!wetMax) { seaR = 0; }
+      }
+      for (var u = 0; u < touched.length; u++) { dist[touched[u]] = Infinity; }
+      touched = [start];
+      dist[start] = 0;
+      var heap = new MinHeap();
+      heap.push(0, start);
+      while (heap.size()) {
+        var top = heap.pop(), j = top.value;
+        if (top.priority > dist[j]) { continue; }
+        var share = dist[j] / R;
+        if (share < best[j]) { best[j] = share; own[j] = t.faction; }
+        var x = j % W, y = (j - x) / W, wet = kind[j] === 2;
+        for (var d = 0; d < 8; d++) {
+          var nx = x + ROT.DIRS[8][d][0], ny = y + ROT.DIRS[8][d][1];
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) { continue; }
+          var n = ny * W + nx, cost;
+          if (kind[n] === 2) {
+            if (!seaR || Math.max(Math.abs(nx - tx), Math.abs(ny - ty)) > wetMax) { continue; }
+            cost = R / seaR; // the sea: only so far out from a port
+          } else {
+            if (wet) { continue; }                          // no landing on other shores
+            if (mass[n] >= 0 && home >= 0 && mass[n] !== home) { continue; } // nor over the mountains onto another landmass
+            cost = step[n];
+          }
+          var nd = dist[j] + cost * (d % 2 ? 1.41 : 1);
+          if (nd > R || nd >= dist[n]) { continue; }
+          if (dist[n] === Infinity) { touched.push(n); }
+          dist[n] = nd;
+          heap.push(nd, n);
+        }
+      }
+    });
     var owner = {};
-    for (var i = 0; i < N; i++) { if (own[i] >= 0) { owner[KEYS[i]] = own[i]; } }
+    for (var k = 0; k < N; k++) { if (own[k] >= 0) { owner[KEYS[k]] = own[k]; } }
     return owner;
   },
+
+  // Fiefs: some kingdoms are shared between 2-3 lords, the crown keeping the capital's share and
+  // each other fief seated at a regional town. The bigger half of the kingdoms that split stay
+  // together as vassal realms (the lords hold their fiefs from the crown); the rest have broken up
+  // into separate factions (BREAKUP): each fief's seat becomes a capital with a castle and a ruler
+  // of its own. Either way they share a culture (level.cultures, faction.culture in Economy) and the
+  // same land with no mountains or sea between, so they have reasons to quarrel. Seats are
+  // chosen as far apart as they can be (counting each river crossed as a long way), and each square
+  // goes to the seat it's cheapest to reach, so borders follow rivers. Sets level.fief ("x,y" ->
+  // fief index), level.fiefs ([{ index, faction, seat, crown, towns, land, borders }]) and poi.fief.
+  // Economy.init names them and their lords. Kingdoms not split have no fiefs.
+  _fiefs: function (level, towns, S) {
+    var W = level.width, H = level.height, cells = level.cells, N = W * H, KEYS = this.keys(W, H), self = this;
+    var C = this.FIEF_COST, own = new Int16Array(N).fill(-1), step = new Float32Array(N), river = new Uint8Array(N);
+    var count = level.factionCount, land = [];
+    for (var f0 = 0; f0 < count; f0++) { land.push(0); }
+    for (var i = 0; i < N; i++) {
+      var k = KEYS[i], o = level.owner[k];
+      if (o === undefined) { continue; }
+      own[i] = o;
+      var c = cells[k], t = Tiles[c.type] || {}, wet = c.type === "water" || c.type === "lake";
+      if (!wet) { land[o]++; }
+      var under = c.bridgeOver ? "wbridge" : c.type;
+      river[i] = under === "wriver" || under === "wbridge" ? 2 : under === "wstream" ? 1 : 0;
+      step[i] = C[under] || (wet ? C.water : t.peak || !c.passable ? C.mountain : t.elev === "hill" ? C.hill : 1);
+    }
+    // Cheapest way from the seeds over kingdom f's own squares: [cost, seed index].
+    var spread = function (f, seeds, weights) {
+      var dist = new Float64Array(N).fill(Infinity), by = new Int16Array(N).fill(-1), heap = new MinHeap();
+      seeds.forEach(function (s, si) { var j = s.pos[1] * W + s.pos[0]; dist[j] = 0; by[j] = si; heap.push(0, j); });
+      while (heap.size()) {
+        var top = heap.pop(), j = top.value;
+        if (top.priority > dist[j]) { continue; }
+        var x = j % W, y = (j - x) / W;
+        for (var d = 0; d < 8; d++) {
+          var nx = x + ROT.DIRS[8][d][0], ny = y + ROT.DIRS[8][d][1];
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) { continue; }
+          var n = ny * W + nx;
+          if (own[n] !== f) { continue; }
+          var nd = dist[j] + step[n] * (d % 2 ? 1.41 : 1) * (weights ? weights[by[j]] : 1);
+          if (nd < dist[n]) { dist[n] = nd; by[n] = by[j]; heap.push(nd, n); }
+        }
+      }
+      return [dist, by];
+    };
+    var fiefOf = {}, fiefs = [];
+    var MIN = this.FIEF_LAND * S * S;
+    // Biggest kingdoms first; at least the biggest one is split if it has a town to seat a lord.
+    var order = [];
+    for (var f1 = 0; f1 < count; f1++) { order.push(f1); }
+    order.sort(function (a, b) { return land[b] - land[a]; });
+    var most = Math.max(1, Math.round(count * 0.65)), splits = 0; // (the smallest third or so stay whole)
+    order.forEach(function (f, rank) {
+      if (splits >= most) { return; }
+      var capital = towns.filter(function (t) { return t.faction === f && t.capital; })[0];
+      var home = level.town && level.town.join(",");
+      var regional = towns.filter(function (t) { return t.faction === f && !t.capital && !t.small && t.pos.join(",") !== home; }); // (not the home town)
+      if (!capital || !regional.length) { return; }
+      var n = land[f] >= 1.6 * MIN && regional.length >= 2 ? 3 : land[f] >= MIN || rank === 0 ? 2 : 1;
+      if (n < 2) { return; }
+      // Seats: the regional towns (n - 1 of them) that are, with the capital, furthest apart by the
+      // cheapest way (rivers count as far).
+      var from = [capital].concat(regional).map(function (t) { return spread(f, [t])[0]; });
+      var at = function (t) { return t.pos[1] * W + t.pos[0]; };
+      var gap = function (a, b) { var v = from[a][at(b === 0 ? capital : regional[b - 1])]; return v === Infinity ? 0 : v; };
+      var best = null;
+      for (var tries = n; tries >= 2 && !best; tries--) {
+        var combos = [];
+        for (var a = 1; a <= regional.length; a++) {
+          if (tries === 2) { combos.push([0, a]); continue; }
+          for (var b = a + 1; b <= regional.length; b++) { combos.push([0, a, b]); }
+        }
+        var bestScore = -1;
+        combos.forEach(function (cb) {
+          var score = Infinity;
+          for (var p = 0; p < cb.length; p++) { for (var q = p + 1; q < cb.length; q++) { score = Math.min(score, gap(cb[p], cb[q])); } }
+          score *= 0.85 + ROT.RNG.getUniform() * 0.3;
+          if (score > bestScore) { bestScore = score; best = cb; }
+        });
+        // Each fief needs a fair share (a fifth of the land per fief, roughly): else try one fewer.
+        if (best) {
+          var seeds = best.map(function (si) { return si === 0 ? capital : regional[si - 1]; });
+          var got = spread(f, seeds, seeds.map(function (sd, si) { return si === 0 ? self.FIEF_CROWN : 1; })), by = got[1], share = seeds.map(function () { return 0; });
+          for (var j = 0; j < N; j++) { if (by[j] >= 0 && own[j] === f) { share[by[j]]++; } }
+          if (share.some(function (sz) { return sz < land[f] / (best.length * 2.5); })) { best = null; continue; }
+          var base = fiefs.length;
+          splits++;
+          seeds.forEach(function (sd, si) { fiefs.push({ index: base + si, faction: f, seat: sd, crown: si === 0, towns: [], land: 0, borders: {} }); });
+          // Squares no seat reached (cut off within the kingdom) go with the nearest place that has a fief.
+          var mine = towns.filter(function (t) { return t.faction === f; }), left = [];
+          for (var j2 = 0; j2 < N; j2++) {
+            if (own[j2] !== f) { continue; }
+            if (by[j2] >= 0) { fiefOf[KEYS[j2]] = base + by[j2]; } else { left.push(j2); }
+          }
+          var placed = mine.filter(function (t) { return fiefOf[t.pos.join(",")] !== undefined; });
+          left.forEach(function (j3) {
+            var x2 = j3 % W, y2 = (j3 - x2) / W, bd = Infinity, bt = null;
+            placed.forEach(function (t) { var dd = Math.max(Math.abs(t.pos[0] - x2), Math.abs(t.pos[1] - y2)); if (dd < bd) { bd = dd; bt = t; } });
+            fiefOf[KEYS[j3]] = bt ? fiefOf[bt.pos.join(",")] : base;
+          });
+          for (var j4 = 0; j4 < N; j4++) {
+            var fk = own[j4] === f ? fiefOf[KEYS[j4]] : undefined;
+            if (fk !== undefined && cells[KEYS[j4]].type !== "water" && cells[KEYS[j4]].type !== "lake") { fiefs[fk].land++; }
+          }
+          mine.forEach(function (t) { t.fief = fiefOf[t.pos.join(",")]; if (t.fief !== undefined) { fiefs[t.fief].towns.push(t); } });
+        }
+      }
+    });
+    // Borders between fiefs: how long, and how much of it runs along a river or stream.
+    for (var y = 0; y < H; y++) {
+      for (var x = 0; x < W; x++) {
+        var j3 = y * W + x, a3 = fiefOf[KEYS[j3]];
+        if (a3 === undefined) { continue; }
+        [[1, 0], [0, 1]].forEach(function (dv) {
+          var nx = x + dv[0], ny = y + dv[1];
+          if (nx >= W || ny >= H) { return; }
+          var n3 = ny * W + nx, b3 = fiefOf[KEYS[n3]];
+          if (b3 === undefined || b3 === a3 || fiefs[b3].faction !== fiefs[a3].faction) { return; }
+          var wet = river[j3] || river[n3] ? 1 : 0;
+          [[a3, b3], [b3, a3]].forEach(function (pr) {
+            var e = fiefs[pr[0]].borders[pr[1]] || (fiefs[pr[0]].borders[pr[1]] = { length: 0, river: 0 });
+            e.length++; e.river += wet;
+          });
+        });
+      }
+    }
+    level.fief = fiefOf;
+    level.fiefs = fiefs;
+    this._breakUp(level, towns, S);
+  },
+
+  // Some of the split kingdoms have broken up: of the kingdoms with fiefs, biggest first, every other
+  // one that can (each part has a town besides its seat and a hamlet, and MAX_FACTIONS allows) becomes
+  // separate factions; the biggest always stays together. Each
+  // non-crown fief becomes a faction of its own (its seat a capital), its land and places renumbered;
+  // the old kingdom keeps the crown's share. Fiefs left in level.fiefs belong to vassal realms only.
+  // level.cultures: [{ factions: [indices], name }], one for every split kingdom (vassal or broken up).
+  _breakUp: function (level, towns, S) {
+    var fiefs = level.fiefs, cells = level.cells, byKingdom = {}, order = [], self = this;
+    fiefs.forEach(function (fi) { if (!byKingdom[fi.faction]) { byKingdom[fi.faction] = []; order.push(fi.faction); } byKingdom[fi.faction].push(fi); });
+    var size = function (f) { return byKingdom[f].reduce(function (s, fi) { return s + fi.land; }, 0); };
+    order.sort(function (a, b) { return size(b) - size(a); });
+    var names = this.CULTURES.slice(), cultures = [], parent = level.factionParent = level.factionParent || {};
+    var keep = [], renum = {};
+    // A fief can only go its own way with a town besides its seat and a hamlet (and the crown's
+    // share keeps a regional town and a hamlet too), and while there's room for more factions.
+    var whole = function (fi) {
+      var big = fi.towns.filter(function (t) { return !t.small; }).length, ham = fi.towns.some(function (t) { return t.small === "hamlet"; });
+      return big >= 2 && ham;
+    };
+    var turn = 0; // (of the kingdoms that could break up, after the biggest: every other one does, the first of them included)
+    order.forEach(function (f, i) {
+      var parts = byKingdom[f], room = level.factionCount + parts.length - 1 <= self.MAX_FACTIONS;
+      var can = i > 0 && room && parts.every(whole);
+      var culture = { factions: [f], name: names.length ? names.splice(Math.floor(ROT.RNG.getUniform() * names.length), 1)[0] : "Old " + parts[0].seat.name,
+        vassals: !can || turn++ % 2 === 1 };
+      cultures.push(culture);
+      if (culture.vassals) { keep = keep.concat(byKingdom[f]); return; }
+      byKingdom[f].forEach(function (fi) {
+        if (fi.crown) { fi.towns.forEach(function (t) { delete t.fief; }); return; }
+        var nf = level.factionCount++;
+        parent[nf] = f;
+        culture.factions.push(nf);
+        renum[fi.index] = nf;
+        fi.towns.forEach(function (t) { t.faction = nf; delete t.fief; });
+        var seat = fi.seat, k = seat.pos.join(","), road = cells[k].road;
+        seat.capital = true;
+        cells[k] = Tiles.make("capital", seat.pos[0], seat.pos[1]);
+        if (road) { cells[k].road = true; }
+      });
+    });
+    // Squares: the broken-up fiefs' land goes to their new factions; fief numbers close up.
+    var newIndex = {};
+    keep.forEach(function (fi, i) { newIndex[fi.index] = i; });
+    var fiefOf = {};
+    for (var k2 in level.fief) {
+      var old = level.fief[k2];
+      if (renum[old] !== undefined) { level.owner[k2] = renum[old]; }
+      else if (newIndex[old] !== undefined) { fiefOf[k2] = newIndex[old]; }
+    }
+    // The sea off a broken-up kingdom's coast goes with the nearest port of that people (within a
+    // port's reach of the sea), or no one.
+    var moved = {};
+    cultures.forEach(function (cu) { if (!cu.vassals) { cu.factions.forEach(function (f) { moved[f] = cu; }); } });
+    var R = this.REACH.sea * S + 3 * S + 1;
+    for (var k3 in level.owner) {
+      var cu3 = moved[level.owner[k3]], c3 = cells[k3];
+      if (!cu3 || (c3.type !== "water" && c3.type !== "lake")) { continue; }
+      var i3 = k3.indexOf(","), x3 = +k3.slice(0, i3), y3 = +k3.slice(i3 + 1), bd = Infinity, bf;
+      towns.forEach(function (t) {
+        if (t.small || !t.shore || cu3.factions.indexOf(t.faction) < 0) { return; }
+        var dd = Math.max(Math.abs(t.pos[0] - x3), Math.abs(t.pos[1] - y3));
+        if (dd <= R && dd < bd) { bd = dd; bf = t.faction; }
+      });
+      if (bf === undefined) { delete level.owner[k3]; } else { level.owner[k3] = bf; }
+    }
+    keep.forEach(function (fi) {
+      var b = {};
+      for (var o in fi.borders) { if (newIndex[o] !== undefined) { b[newIndex[o]] = fi.borders[o]; } }
+      fi.borders = b;
+      fi.index = newIndex[fi.index];
+      fi.towns.forEach(function (t) { t.fief = fi.index; });
+    });
+    level.fief = fiefOf;
+    level.fiefs = keep;
+    level.cultures = cultures;
+    this.FACTIONS = level.factionCount;
+  },
+
+  // Names of the peoples that share a culture across a split kingdom.
+  CULTURES: ["Aldren", "Brakka", "Cendrin", "Dorvai", "Eskeri", "Farrow", "Galdrin", "Hollmark", "Ivrani", "Jessar", "Korvane", "Lothen"],
 
   // Breadth-first search over passable cells (8 directions). Returns "x,y" -> steps.
   _distances: function (cells, startKey, W, H) {

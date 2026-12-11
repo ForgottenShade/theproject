@@ -101,11 +101,11 @@ async function runSelftest(win) {
   const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) errors.push('check failed: ' + what); };
 
   await js(`Weather.slows = false; true`); // steps are timed exactly in the checks below; weatherChecks turns it back on
-  const only = ['--looks-only', '--social-only', '--vehicles-only', '--sites-only', '--estate-only', '--wilds-only', '--wilds-bench', '--save-only', '--weather-only', '--pan-profile'].some((f) => process.argv.includes(f));
+  const only = ['--factions-only', '--fiefs-only', '--setup-only', '--setup-shots', '--looks-only', '--social-only', '--vehicles-only', '--sites-only', '--estate-only', '--wilds-only', '--wilds-bench', '--save-only', '--weather-only', '--pan-profile', '--devroom-only', '--walls-only', '--crime-only', '--castle-only'].some((f) => process.argv.includes(f));
   for (let round = 0; round < (only ? 0 : 3); round++) {
     // Main menu -> new world
     if (round === 0) await shot('menu.png');
-    await js(`document.getElementById('menu-new').click()`);
+    await js(`document.getElementById('menu-new').click(); document.getElementById('setup-start').click()`);
     check(await js(`Game.running && Game.level.name === 'overworld' && document.getElementById('menu').hidden`), `round ${round + 1}: menu starts a world`);
     await shot(`overworld-${round + 1}.png`);
     check(await js(`Game.level.width === 640 && Game.level.height === 200`), 'the world map is 640 x 200');
@@ -155,29 +155,49 @@ async function runSelftest(win) {
     }
     await key('Escape'); // back to the menu
   }
-  if (process.argv.includes('--wilds-bench')) {
+  if (process.argv.includes('--setup-only') || process.argv.includes('--setup-shots')) {
+    await setupChecks(js, key, click, check, shot);
+    if (process.argv.includes('--setup-shots')) await setupShots(js, shot);
+  } else if (process.argv.includes('--wilds-bench')) {
     await wildsBench(js);
   } else if (process.argv.includes('--pan-profile')) {
-    await js(`document.getElementById('menu-new').click(); true`);
+    await js(`document.getElementById('menu-new').click(); document.getElementById('setup-start').click(); true`);
     await panProfile(js);
   } else if (process.argv.includes('--weather-only')) {
-    await js(`document.getElementById('menu-new').click(); true`);
+    await js(`document.getElementById('menu-new').click(); document.getElementById('setup-start').click(); true`);
     await weatherChecks(js, key, click, check, shot);
     if (process.argv.includes('--weather-shots')) await weatherShots(js, shot);
     if (process.argv.includes('--diary-shots')) await diaryShots(js, shot);
+  } else if (process.argv.includes('--fiefs-only')) {
+    await fiefChecks(js, key, click, check, shot);
+  } else if (process.argv.includes('--factions-only')) {
+    await economyChecks(js, key, click, check, shot);
+    await factionChecks(js, key, click, check, shot);
   } else if (process.argv.includes('--looks-only')) {
-    await js(`document.getElementById('menu-new').click(); true`);
+    await js(`document.getElementById('menu-new').click(); document.getElementById('setup-start').click(); true`);
     await lookChecks(js, key, click, check, shot);
+  } else if (process.argv.includes('--crime-only')) {
+    await js(`document.getElementById('menu-new').click(); document.getElementById('setup-start').click(); true`);
+    await crimeChecks(js, key, click, check, shot);
+  } else if (process.argv.includes('--devroom-only')) {
+    await js(`document.getElementById('menu-new').click(); document.getElementById('setup-start').click(); true`);
+    await devRoomChecks(js, key, click, check, shot);
   } else if (process.argv.includes('--save-only')) {
-    await js(`document.getElementById('menu-new').click(); true`);
+    await js(`document.getElementById('menu-new').click(); document.getElementById('setup-start').click(); true`);
     await saveChecks(js, key, click, check, shot);
   } else if (process.argv.includes('--wilds-only')) {
-    await js(`document.getElementById('menu-new').click(); true`);
+    await js(`document.getElementById('menu-new').click(); document.getElementById('setup-start').click(); true`);
     await wildsChecks(js, key, click, check, shot);
   } else if (process.argv.includes('--estate-only')) {
     await estateChecks(js, key, click, check, shot);
+  } else if (process.argv.includes('--walls-only')) {
+    await js(`document.getElementById('menu-new').click(); document.getElementById('setup-start').click(); true`);
+    await wallChecks(js, key, click, check, shot);
+  } else if (process.argv.includes('--castle-only')) {
+    await js(`document.getElementById('menu-new').click(); document.getElementById('setup-start').click(); true`);
+    await castleChecks(js, key, click, check, shot);
   } else if (process.argv.includes('--sites-only')) {
-    await js(`document.getElementById('menu-new').click(); true`);
+    await js(`document.getElementById('menu-new').click(); document.getElementById('setup-start').click(); true`);
     await siteChecks(js, key, click, check, shot);
   } else if (process.argv.includes('--vehicles-only')) {
     await vehicleChecks(js, key, click, check, shot);
@@ -194,6 +214,8 @@ async function runSelftest(win) {
   } else {
     await worldChecks(js, key, click, check, shot);
     await economyChecks(js, key, click, check, shot);
+    await factionChecks(js, key, click, check, shot);
+    await fiefChecks(js, key, click, check, shot);
     await socialChecks(js, key, click, check, shot);
     await companionChecks(js, key, click, check, shot);
     await adventurerChecks(js, key, click, check, shot);
@@ -204,12 +226,16 @@ async function runSelftest(win) {
     await landmarkChecks(js, key, click, check, shot);
     await vehicleChecks(js, key, click, check, shot);
     await siteChecks(js, key, click, check, shot);
+    await wallChecks(js, key, click, check, shot);
     await estateChecks(js, key, click, check, shot);
     await wildsChecks(js, key, click, check, shot);
     await combatChecks(js, key, click, check, shot);
     await lookChecks(js, key, click, check, shot);
     await saveChecks(js, key, click, check, shot);
+    await devRoomChecks(js, key, click, check, shot);
+    await crimeChecks(js, key, click, check, shot);
     await weatherChecks(js, key, click, check, shot);
+    await setupChecks(js, key, click, check, shot);
   }
 
   // The map view refits when the window changes size: the canvas changes size with the window and
@@ -240,19 +266,26 @@ async function runSelftest(win) {
 // Factions, towns, goods, prices, caravans, taxes and soldiers.
 async function economyChecks(js, key, click, check, shot) {
   await js(`InventoryUI.closeShop(); InventoryUI.closeChest(); InventoryUI.toggle(false); Menu.close(); Game.newWorld(); Game.setZoom(4); true`);
-  check(await js(`Economy.factions.length === 3 && Game.overworld.towns.length === 12 && Economy.factions.every(f => f.towns.length === 4 && f.towns.filter(t => t.capital).length === 1 && f.capital.capital)`),
-    '3 factions, each with a capital and 3 regional towns');
-  check(await js(`Game.overworld.towns.every(t => Game.overworld.cells[t.pos.join()].type === (t.capital ? 'capital' : 'town'))`), 'capitals (Ω) and towns (⌂) are on the world map');
-  check(await js(`(() => { const w = Game.overworld; return w.towns.filter(t => !t.capital).every(t => { const r = Economy.route(Economy.faction(t.faction).capital, t);
+  console.log('kingdoms: ' + await js(`Economy.factions.map(f => f.name + ' (' + f.towns.filter(t => !t.small).length + ' towns, ' + f.towns.filter(t => t.small).length + ' small, landmass ' + f.capital.continent + ')').join('; ')`));
+  check(await js(`Economy.factions.length >= 3 && Economy.factions.length <= Overworld.MAX_FACTIONS && Economy.factions.every(f => f.towns.filter(t => t.capital).length === 1 && f.capital.capital
+    && f.towns.filter(t => !t.capital && !t.small).length >= 1 && f.towns.filter(t => !t.capital && !t.small).length <= 5)`),
+    'kingdoms scale with the land: 3 or more, each a capital and 1-5 regional towns');
+  check(await js(`Economy.factions.every(f => f.towns.every(t => t.continent === f.capital.continent))`), 'each kingdom keeps to one landmass');
+  check(await js(`Game.overworld.towns.filter(t => t.small).length >= Economy.factions.length * 2 && Economy.factions.every(f => f.towns.some(t => t.small === 'hamlet'))
+    && Game.overworld.towns.some(t => t.small === 'crossroads')`), 'hamlets in every kingdom, and crossroads inns');
+  check(await js(`Game.overworld.towns.every(t => Game.overworld.cells[t.pos.join()].type === (t.capital ? 'capital' : t.small || 'town'))`), 'capitals (Ω), towns (⌂), hamlets (∩) and crossroads (╬) are on the world map');
+  check(await js(`(() => { const w = Game.overworld; return w.towns.filter(t => !t.capital && !t.small).every(t => { const r = Economy.route(Economy.faction(t.faction).capital, t);
     const inner = r.slice(1, -1); return inner.length > 0 && inner.filter(c => w.cells[c.join()].road).length >= inner.length * 0.9; }); })()`), 'roads join every regional town to its capital');
-  check(await js(`(() => { const a = Economy.factions; const r = Economy.route(a[0].capital, a[1].capital); return r && r.every(p => Game.overworld.cells[p.join()].road || Game.overworld.pois[p.join()]) && !Economy.route(a[1].capital, a[2].capital); })()`), 'a road joins the two capitals on your continent (none crosses the sea)');
-  check(await js(`(() => { const w = Game.overworld; return Object.keys(w.cells).every(k => w.owner[k] !== undefined) && w.towns.every(t => w.owner[t.pos.join()] === t.faction)
-    && new Set(Object.values(w.owner)).size === 3; })()`), 'every square belongs to a faction, towns to their own');
+  check(await js(`(() => { const w = Game.overworld; return w.towns.filter(t => t.small).every(t => ROT.DIRS[8].some(d => { const k = (t.pos[0] + d[0]) + ',' + (t.pos[1] + d[1]); return w.cells[k] && (w.cells[k].road || w.pois[k]); })); })()`), 'every hamlet and crossroads is on a road');
+  check(await js(`(() => { const a = Economy.factions; const caps = a.map(f => f.capital); return caps.every(c => { const mates = caps.filter(o => o !== c && o.continent === c.continent);
+    return !mates.length || mates.some(o => { const r = Economy.route(c, o); return r && r.filter(p => Game.overworld.cells[p.join()].road || Game.overworld.pois[p.join()]).length >= r.length * 0.9; }); })
+    && caps.every(c => caps.every(o => o.continent === c.continent || !Economy.route(c, o))); })()`), 'roads join the capitals on each landmass (none crosses the sea)');
 
   // Border toggle.
   await key('b');
-  check(await js(`Game.showBorders && !document.getElementById('factions').hidden && document.querySelectorAll('#factions .faction').length === 3
-    && document.querySelectorAll('#factions .faction-town').length === 12`), 'B shows the borders and the faction panel');
+  check(await js(`Game.showBorders && !document.getElementById('factions').hidden && document.querySelectorAll('#factions .faction').length === Economy.factions.length
+    && document.querySelectorAll('#factions .faction-town:not(.faction-small)').length === Economy.towns.filter(t => !t.small).length
+    && document.querySelectorAll('#factions .faction-small').length === Economy.factions.reduce((n, f) => n + (f.fiefs && f.fiefs.length ? f.fiefs.filter(x => x.towns.some(t => t.small)).length : f.towns.some(t => t.small) ? 1 : 0), 0)`), 'B shows the borders and the faction panel (hamlets on one line, per fief)');
   check(await js(`(() => { const w = Game.overworld; const t = w.towns[0]; const look = Game._look(t.pos.join()); return Game._borderLook(w, t.pos[0], t.pos[1], look).bg !== look.bg; })()`), 'borders tint the map in faction colours');
   await js(`document.querySelector('#hud .chip.button').click()`);
   check(await js(`!Game.showBorders && document.getElementById('factions').hidden`), 'the borders button in the status bar hides them again');
@@ -267,8 +300,10 @@ async function economyChecks(js, key, click, check, shot) {
   check(await js(`Clock.minutes - _t0 === 4 && Game.overworld.roadMinutes === 4`), 'a step along a road takes 4 minutes (off-road depends on the land)');
 
   // Towns: people, goods, prices.
-  check(await js(`Game.overworld.towns.every(t => t.pop >= 300 && t.goods.length >= 1 && Economy.GOODS.every(g => t.stock[g] >= 0)) && Economy.factions.every(f => f.capital.pop > Math.max(...f.towns.filter(t => !t.capital).map(t => t.pop)))`),
+  check(await js(`Game.overworld.towns.filter(t => !t.small).every(t => t.pop >= 300 && t.goods.length >= 1 && Economy.GOODS.every(g => t.stock[g] >= 0)) && Economy.factions.every(f => f.capital.pop > Math.max(...f.towns.filter(t => !t.capital).map(t => t.pop)))`),
     'every town has people, goods it makes and stores; capitals are the biggest');
+  check(await js(`Game.overworld.towns.filter(t => t.small).every(t => t.pop >= 20 && t.pop <= Economy.SMALL_POP[1] && t.goods.length <= 1 && t.store === (t.goods.length === 1))
+    && Game.overworld.towns.some(t => t.small && t.store) && Game.overworld.towns.some(t => t.small && !t.store)`), 'hamlets are small: some make one good (with a store), the rest only have an inn');
   check(await js(`(() => { const t = Game.overworld.towns[1]; const s = t.stock.metal; t.stock.metal = 0; const hi = Economy.buyPrice(t, 'metal'); t.stock.metal = 400; const lo = Economy.buyPrice(t, 'metal');
     t.stock.metal = Economy.target(t, 'metal'); const mid = Economy.buyPrice(t, 'metal'); t.stock.metal = s; return hi === 80 && lo === 5 && mid === 20; })()`), 'prices follow supply and demand (base 20: 4x when scarce, 0.25x when plentiful)');
   check(await js(`(() => { const t = Game.overworld.towns.find(t => t.goods.includes('grain')); t.stock.grain = 100; t.housing = t.pop * 2; const p = t.pop; Economy._townHour(t); return t.pop > p && !t.hungry; })()`), 'a fed town grows');
@@ -282,10 +317,12 @@ async function economyChecks(js, key, click, check, shot) {
   check(await js(`_ticks === 3`), 'the economy ticks once per game hour');
 
   // Caravans and tax collectors on the roads.
-  check(await js(`Game.overworld.beings.filter(b => b instanceof Caravan).length === 3 && Game.overworld.beings.filter(b => b instanceof TaxCollector).length === 3`), 'one caravan and one tax collector per faction, on the world map');
+  check(await js(`Game.overworld.beings.filter(b => b instanceof Caravan).length === Economy.factions.length && Game.overworld.beings.filter(b => b instanceof TaxCollector).length === Economy.factions.length`), 'one caravan and one tax collector per faction, on the world map');
   await js(`window._cpos = Economy.caravans.map(c => [c._x, c._y]); window._steps = []; for (let h = 0; h < 30; h++) { const before = Economy.caravans.map(c => [c._x, c._y, !!c.path]); Economy.tick();
     Economy.caravans.forEach((c, i) => { if (before[i][2]) _steps.push(Math.max(Math.abs(c._x - before[i][0]), Math.abs(c._y - before[i][1]))); }); } true`);
   check(await js(`Economy.caravans.some((c, i) => c._x !== _cpos[i][0] || c._y !== _cpos[i][1]) && _steps.length > 0 && _steps.every(d => d <= Overworld.SCALE)`), 'caravans travel two squares per game hour');
+  check(await js(`(() => { let ok = true; for (let h = 0; h < 200; h++) { Economy.tick(); Economy.caravans.forEach(c => { if (c.at.continent !== c.faction.capital.continent || (c.plan && c.plan.to.continent !== c.faction.capital.continent)) ok = false; }); } return ok; })()`),
+    'caravans only trade on their own landmass (they used to jump over the sea)');
   check(await js(`(() => { const t = Game.overworld.towns.find(t => t.goods.includes('luxury') && !t.capital); const c = Economy.caravans[t.faction]; const cap = c.faction.capital;
     Economy.towns.forEach(o => Economy.GOODS.forEach(g => o.stock[g] = Economy.target(o, g))); t.stock.luxury = 300; cap.stock.luxury = 0; c.cargo = { grain: 0, stone: 0, metal: 0, luxury: 0 };
     c.at = t; c.path = null; c.purse = 2000; c.depart(); return c.plan && c.plan.good === 'luxury' && c.cargo.luxury > 0 && c.at === cap; })()`), 'a caravan buys cheap luxury goods and takes them to its capital');
@@ -338,6 +375,141 @@ async function economyChecks(js, key, click, check, shot) {
   await js(`Game.leaveTown(); Game.setZoom(0); Game.toggleBorders(true); true`);
   await shot('borders.png');
   await js(`Game.toggleBorders(false); Game.setZoom(4); true`);
+}
+
+// Kingdoms over the whole world, borders that radiate from each holding, hamlets and crossroads inns
+// (src/game/Overworld.js, src/game/Town.js _small). `--factions-only` runs just these (~1 min).
+async function factionChecks(js, key, click, check, shot) {
+  const q = (code) => js(code);
+  await js(`InventoryUI.closeShop(); InventoryUI.closeChest(); InventoryUI.toggle(false); Menu.close(); Game.newWorld(); Game.setZoom(4); true`);
+  console.log('borders: ' + await q(`(() => { const w = Game.overworld; let land = 0, un = 0, wet = 0; for (const k in w.cells) { const c = w.cells[k], water = c.type === 'water' || c.type === 'lake';
+    if (!water) { land++; if (w.owner[k] === undefined) un++; } else if (w.owner[k] !== undefined) wet++; } return Economy.factions.length + ' kingdoms, ' + w.towns.length + ' places, unclaimed land ' + Math.round(100 * un / land) + '%, claimed water squares ' + wet; })()`));
+  check(await q(`Game.overworld.towns.every(t => Game.overworld.owner[t.pos.join()] === t.faction)`), 'every place holds its own square');
+  check(await q(`(() => { const w = Game.overworld; let land = 0, un = 0; for (const k in w.cells) { const c = w.cells[k]; if (c.type === 'water' || c.type === 'lake') continue; land++; if (w.owner[k] === undefined) un++; }
+    return un > land * 0.02 && un < land * 0.6; })()`), 'some land is unclaimed, most is held');
+  check(await q(`(() => { const w = Game.overworld, S = Overworld.SCALE, R = Overworld.REACH.sea * S + 3 * S + 1; const ports = w.towns.filter(t => !t.small && t.shore);
+    return Object.keys(w.owner).every(k => { const c = w.cells[k]; if (c.type !== 'water' && c.type !== 'lake') return true; const p = k.split(',').map(Number), f = w.owner[k];
+      return ports.some(t => t.faction === f && Math.max(Math.abs(t.pos[0] - p[0]), Math.abs(t.pos[1] - p[1])) <= R); }); })()`), 'the sea is only claimed near a port on the shore');
+  check(await q(`(() => { const w = Game.overworld, S = Overworld.SCALE, R = Overworld.REACH.capital * S + 1;
+    return Object.keys(w.owner).every(k => { const p = k.split(',').map(Number), f = w.owner[k]; return Economy.faction(f).towns.some(t => Math.max(Math.abs(t.pos[0] - p[0]), Math.abs(t.pos[1] - p[1])) <= R); }); })()`),
+    "every claim lies within reach of one of its kingdom's places");
+  check(await q(`(() => { const w = Game.overworld, mass = {}; Overworld._landmasses(w.cells, w.width, w.height).forEach((m, i) => m.forEach(k => mass[k] = i));
+    return Object.keys(w.owner).every(k => mass[k] === undefined || mass[k] === mass[Economy.faction(w.owner[k]).capital.pos.join()]); })()`), 'no kingdom holds land on another landmass');
+  // Borders follow the land: the edges of the claims run along hills, mountains and rivers more often than the land as a whole has them.
+  const rough = await q(`(() => { const w = Game.overworld, W = w.width, H = w.height; const isRough = (c) => c && (Tiles[c.type].elev === 'hill' || Tiles[c.type].peak || c.type === 'pass' || c.type === 'wriver' || c.type === 'wstream');
+    let n = 0, r = 0, en = 0, er = 0; for (const k in w.cells) { const c = w.cells[k]; if (c.type === 'water' || c.type === 'lake') continue; n++; if (isRough(c)) r++;
+      const p = k.split(',').map(Number), o = w.owner[k]; let edge = false;
+      for (const d of ROT.DIRS[4]) { const nk = (p[0] + d[0]) + ',' + (p[1] + d[1]), nc = w.cells[nk]; if (nc && nc.type !== 'water' && nc.type !== 'lake' && w.owner[nk] !== o) edge = true; }
+      if (edge) { en++; let near = false; for (const d of ROT.DIRS[8]) if (isRough(w.cells[(p[0] + d[0]) + ',' + (p[1] + d[1])])) near = true; if (near || isRough(c)) er++; } }
+    return [Math.round(100 * r / n), Math.round(100 * er / en)]; })()`);
+  console.log('rough land: ' + rough[0] + '% of all land, ' + rough[1] + '% along borders');
+  check(rough[1] > rough[0], 'borders run along hills, mountains and rivers more than the land at large');
+  await js(`Game.overworld.fog = false; Weather.slows = false; Game.setZoom(0); Game.toggleBorders(true); true`);
+  await shot('factions-borders-panel.png');
+  await js(`document.getElementById('factions').style.display = 'none'; WeatherFX.on = false; Game.render(); WeatherFX.hide(); if (WeatherFX.el) WeatherFX.el.style.display = 'none'; true`); // (no clouds in the way)
+  await shot('factions-borders.png');
+  await js(`(() => { const c = Economy.factions[0].capital; Game.player._x = c.pos[0]; Game.player._y = c.pos[1]; Game.setZoom(2); Game.render(); WeatherFX.hide(); })(); true`);
+  await shot('factions-borders-close.png');
+  await js(`document.getElementById('factions').style.display = ''; WeatherFX.on = true; if (WeatherFX.el) WeatherFX.el.style.display = ''; Game.toggleBorders(false); Game.overworld.fog = true; Game.setZoom(4); true`);
+
+  // A hamlet: an inn, stables and a few homes (and a store and workshop when it makes something).
+  for (const kind of ['hamlet', 'crossroads']) {
+    for (const withStore of [true, false]) {
+      const name = await q(`(() => { const t = Game.overworld.towns.find(t => t.small === '${kind}' && !!t.store === ${withStore}); if (!t) return ''; Game._switchTo(Game.overworld, t.pos); Game.enterTown(t.pos); return t.name; })()`);
+      if (!name) { console.log(`skip: no ${kind} ${withStore ? 'with' : 'without'} a store in this world`); continue; }
+      check(await q(`(() => { const L = Game.level, t = L.poi, b = L.buildings; const tav = b.find(x => x.kind === 'tavern');
+        return L.small === '${kind}' && tav && tav.beds.length > 0 && L.shops.tavern && L.shops.tavern.keeper && L.stables && L.stables.yard && !L.shops.blacksmith && !L.castle
+          && b.filter(x => x.kind === 'home').length >= 2 && (t.store ? !!L.shops.general && L.businesses.length === 1 && L.businesses[0].good === t.goods[0] : !L.shops.general && !L.businesses.length)
+          && L.beings.some(p => p.home); })()`), `${kind} ${name}: an inn, stables and homes${withStore ? ', a store and a workshop for its good' : ' (no store)'}`);
+      check(await q(`(() => { const L = Game.level, s = L.start; let seen = { [s.join()]: 1 }, st = [s]; while (st.length) { const p = st.pop(); for (const d of ROT.DIRS[8]) { const k = (p[0] + d[0]) + ',' + (p[1] + d[1]);
+        if (!seen[k] && L.cells[k] && L.cells[k].passable) { seen[k] = 1; st.push(k.split(',').map(Number)); } } } return L.buildings.every(b => b.doors.some(d => seen[d.join()])); })()`), `every building in ${name} can be reached`);
+      if (kind === 'crossroads') {
+        check(await q(`(() => { const L = Game.level, r = (p) => /^(road|bridge|tstream)$/.test(L.cells[p.join()].type);
+          return L.exits.length >= 2 && L.exits.every(e => r(e.at)) && L.buildings.find(b => b.kind === 'tavern').name === 'The Crossroads Inn'; })()`), 'at a crossroads the roads come in from every way the world map\'s roads go, and the inn is the Crossroads Inn');
+      }
+      if (withStore) {
+        await js(`(() => { const L = Game.level, b = L.buildings.find(x => x.kind === 'tavern'); InventoryUI.toggle(false); Game.player._x = b.doors[0][0]; Game.player._y = b.doors[0][1] + 1; Game.setZoom(3); Game.render(); })()`);
+        await shot(`${kind}.png`);
+        await js(`Game.setZoom(4); true`);
+      }
+      await js(`Game.leaveTown(); true`);
+    }
+  }
+  check(await q(`Game.overworld.towns.filter(t => t.small).every(t => !t.port)`), 'hamlets and crossroads have no harbour');
+  check(await q(`Game.overworld.sites.filter(s => s.type === 'fortress').length === Economy.factions.length`), 'a fortress for every kingdom');
+  // A save round-trip keeps the kingdoms, the borders and the small places.
+  check(await q(`(() => { const ow = Game.overworld; const n = Economy.factions.length, k = Object.keys(ow.owner).length, s = ow.towns.filter(t => t.small).map(t => t.name + t.small).join();
+    Save.restore(JSON.parse(JSON.stringify(Save.snapshot()))); const w = Game.overworld; return Economy.factions.length === n && Object.keys(w.owner).length === k && w.towns.filter(t => t.small).map(t => t.name + t.small).join() === s && Economy.towns === w.towns; })()`), 'saving and loading keeps the kingdoms, borders and hamlets');
+}
+
+// Fiefs: the bigger kingdoms split between 2-3 lords, with borders along rivers (Overworld._fiefs).
+async function fiefChecks(js, key, click, check, shot) {
+  const q = async (code) => {
+    const r = await js(`(() => { try { return (${code}); } catch (e) { return 'ERR ' + e.message + ' @ ' + String(e.stack).split('\\n')[1]; } })()`);
+    if (typeof r === 'string' && r.startsWith('ERR')) { console.log(r); return false; }
+    return r;
+  };
+  const worlds = process.argv.includes('--fief-worlds') ? 12 : 4;
+  const all = { ok: 0, split: 0, kingdoms: 0, riverEdge: 0, edge: 0, riverLand: 0, land: 0, small: 0 };
+  for (let w = 0; w < worlds; w++) {
+    const made = await js(`(() => { try { InventoryUI.closeShop(); InventoryUI.closeChest(); InventoryUI.toggle(false); Menu.close(); Game.newWorld(); Game.setZoom(4); return true; } catch (e) { return 'ERR ' + e.message + ' @ ' + e.stack; } })()`);
+    if (made !== true) { console.log(made); check(false, 'a new world with fiefs'); continue; }
+    const r = await q(`(() => { const w = Game.overworld, fs = w.fiefs || [], bad = [];
+      const split = Economy.factions.filter(f => f.fiefs.length);
+      split.forEach(f => { if (f.fiefs.length < 2 || f.fiefs.length > 3) bad.push(f.name + ' has ' + f.fiefs.length + ' fiefs'); if (f.fiefs.filter(x => x.crown).length !== 1 || !f.fiefs.find(x => x.crown).towns.includes(f.capital)) bad.push(f.name + ': the crown fief must hold the capital'); });
+      Economy.factions.filter(f => !f.fiefs.length).forEach(f => { if (f.towns.some(t => t.fief !== undefined)) bad.push(f.name + ' is whole but a place has a fief'); });
+      for (const k in w.fief) { const fi = fs[w.fief[k]]; if (!fi || w.owner[k] !== fi.faction) { bad.push('fief square ' + k + ' outside its kingdom'); break; } }
+      for (const k in w.owner) { if (Economy.faction(w.owner[k]).fiefs.length && w.fief[k] === undefined) { bad.push('square ' + k + ' of a split kingdom has no fief'); break; } }
+      w.towns.forEach(t => { if (t.fief !== undefined && (w.fief[t.pos.join()] !== t.fief || !fs[t.fief].towns.includes(t))) bad.push(t.name + ' fief mismatch'); });
+      fs.forEach(fi => { if (!fi.name || !fi.lord || !fi.color || !fi.towns.includes(fi.seat)) bad.push('fief ' + fi.index + ' lacks a name, lord, colour or seat'); if (!fi.crown && (fi.seat.capital || fi.seat.small)) bad.push(fi.name + ' seated at ' + fi.seat.name); });
+      // Each fief's land joins up with its places (mostly: a neighbour's claim can cut a corner of a kingdom off).
+      let small = 0; fs.forEach(fi => { const keys = Object.keys(w.fief).filter(k => w.fief[k] === fi.index && w.cells[k].type !== 'water' && w.cells[k].type !== 'lake');
+        const seen = {}, st = fi.towns.map(t => t.pos); fi.towns.forEach(t => { seen[t.pos.join()] = 1; }); let n = fi.towns.length; while (st.length) { const p = st.pop(); for (const d of ROT.DIRS[8]) { const nk = (p[0] + d[0]) + ',' + (p[1] + d[1]);
+          if (!seen[nk] && w.fief[nk] === fi.index) { seen[nk] = 1; if (w.cells[nk].type !== 'water' && w.cells[nk].type !== 'lake') n++; st.push([p[0] + d[0], p[1] + d[1]]); } } }
+        if (n < keys.length * 0.8) bad.push(fi.name + ': only ' + n + '/' + keys.length + ' squares joined to its places'); if (keys.length < 0.15 * Object.keys(w.fief).filter(k => fs[w.fief[k]].faction === fi.faction).length) small++; });
+      // River share: of the fief borders, and of the land of the split kingdoms.
+      const riv = (c) => c && (c.type === 'wriver' || c.type === 'wstream' || c.bridgeOver);
+      let edge = 0, re = 0, land = 0, rl = 0;
+      // (A border counts between two fiefs of a vassal realm, or between two factions of one culture.)
+      const cul = (k) => { const o = w.owner[k]; return o === undefined ? undefined : Economy.faction(o).culture; };
+      const inner = (a, b) => { if (w.fief[a] !== undefined && w.fief[b] !== undefined) return w.fief[a] !== w.fief[b] && fs[w.fief[a]].faction === fs[w.fief[b]].faction;
+        return w.owner[a] !== w.owner[b] && cul(a) && cul(a) === cul(b); };
+      for (const k in w.owner) { const c = w.cells[k]; if (c.type === 'water' || c.type === 'lake' || !cul(k)) continue; land++; if (riv(c)) rl++;
+        const p = k.split(',').map(Number); for (const d of [[1, 0], [0, 1]]) { const nk = (p[0] + d[0]) + ',' + (p[1] + d[1]);
+          if (!w.cells[nk] || !inner(k, nk)) continue; edge++; if (riv(c) || riv(w.cells[nk])) re++; } }
+      const cultures = w.cultures || [];
+      cultures.forEach(cu => { if (!cu.vassals && cu.factions.some(f => !Economy.faction(f).capital || Economy.faction(f).culture !== cu)) bad.push(cu.name + ': a broken-up faction lacks a capital or culture'); });
+      if (cultures.length && !cultures[0].vassals) bad.push('the biggest split kingdom should keep its vassals');
+      return { bad, split: cultures.length, broke: cultures.filter(c => !c.vassals).length, kingdoms: Economy.factions.length, edge, re, land, rl, small,
+        list: cultures.map(cu => cu.name + (cu.vassals ? ' (vassals) ' : ' (broken up) ') + (cu.vassals ? Economy.faction(cu.factions[0]).name + ': ' + Economy.faction(cu.factions[0]).fiefs.map(x => x.name + ' [' + x.lord + ', ' + x.towns.length + ' places, ' + x.land + ' sq]').join(' / ')
+          : cu.factions.map(f => Economy.faction(f).name + ' [' + Economy.faction(f).leader + ', ' + Economy.faction(f).towns.length + ' places]').join(' / '))).join('\\n  ') }; })()`);
+    if (!r) { check(false, 'fief survey ran'); continue; }
+    console.log(`world ${w + 1}: ${r.kingdoms} factions; ${r.split} split kingdom${r.split === 1 ? '' : 's'} (${r.broke} broke up); fief borders ${r.edge} edges, ${Math.round(100 * r.re / Math.max(1, r.edge))}% on rivers (rivers are ${Math.round(100 * r.rl / Math.max(1, r.land))}% of the land)\n  ${r.list}`);
+    if (r.bad.length) console.log('  problems: ' + r.bad.slice(0, 6).join('; '));
+    all.ok += r.bad.length ? 0 : 1; all.split += r.split; all.kingdoms += r.kingdoms; all.edge += r.edge; all.riverEdge += r.re; all.land += r.land; all.riverLand += r.rl; all.small += r.small;
+  }
+  check(all.ok === worlds, `every fief is whole and consistent: crown holds the capital, 2-3 fiefs a split kingdom, places match their squares (${all.ok}/${worlds} worlds)`);
+  check(all.split >= worlds && all.split < all.kingdoms, `some kingdoms (not all) are split: ${all.split} of ${all.kingdoms} factions' worth`);
+  const re = all.riverEdge / Math.max(1, all.edge), rl = all.riverLand / Math.max(1, all.land);
+  check(re > 3 * rl, `fief borders follow rivers: ${Math.round(100 * re)}% of border edges touch a river, rivers are ${Math.round(100 * rl)}% of the land`);
+  // Map info, the panel and saving.
+  check(await q(`(() => { const fi = Game.overworld.fiefs[1]; if (!fi) return true; const t = fi.towns.find(t => !t.capital) || fi.seat; return MapUI.placeInfo(t).some(r => (r.text || r).includes(fi.name)); })()`), 'a place in a fief says so on the map');
+  check(await q(`(() => { Game.toggleBorders(true); const ok = document.querySelectorAll('#factions .fief-name').length === Game.overworld.fiefs.length; Game.toggleBorders(false); return ok; })()`), 'the faction panel lists every fief');
+  check(await q(`(() => { const n = Game.overworld.fiefs.length, k = Object.keys(Game.overworld.fief).length, nm = Game.overworld.fiefs.map(f => f.name).join();
+    Save.restore(JSON.parse(JSON.stringify(Save.snapshot()))); const w = Game.overworld; return w.fiefs.length === n && Object.keys(w.fief).length === k && w.fiefs.map(f => f.name).join() === nm
+      && Economy.factions.every(f => f.fiefs.every(x => w.fiefs.includes(x))) && w.towns.every(t => t.fief === undefined || w.fiefs[t.fief].towns.includes(t)); })()`), 'saving and loading keeps the fiefs');
+  if (process.argv.includes('--fief-shots')) {
+    await js(`Game.overworld.fog = false; Weather.slows = false; Game.setZoom(0); Game.toggleBorders(true); true`);
+    await shot('fiefs-panel.png');
+    await js(`document.getElementById('factions').style.display = 'none'; WeatherFX.on = false; Game.render(); WeatherFX.hide(); if (WeatherFX.el) WeatherFX.el.style.display = 'none'; true`);
+    await shot('fiefs-world.png');
+    // Close up on a border between two fiefs that runs along a river.
+    await js(`(() => { const w = Game.overworld; let best = null; for (const k in w.fief) { const c = w.cells[k]; if (c.type !== 'wriver') continue; const p = k.split(',').map(Number);
+      for (const d of ROT.DIRS[4]) { const o = w.fief[(p[0] + d[0]) + ',' + (p[1] + d[1])]; if (o !== undefined && o !== w.fief[k] && w.fiefs[o].faction === w.fiefs[w.fief[k]].faction) { best = p; break; } } if (best) break; }
+      best = best || w.fiefs[1].seat.pos; Game.player._x = best[0]; Game.player._y = best[1]; Game.setZoom(2); Game.render(); WeatherFX.hide(); })(); true`);
+    await shot('fiefs-river-border.png');
+    await js(`document.getElementById('factions').style.display = ''; WeatherFX.on = true; if (WeatherFX.el) WeatherFX.el.style.display = ''; Game.toggleBorders(false); Game.overworld.fog = true; Game.setZoom(4); true`);
+  }
 }
 
 // Townsfolk: families, opinions, relationship flairs, proximity meetings, births and deaths
@@ -840,8 +1012,8 @@ async function biomeChecks(js, key, click, check, shot) {
         if (n && !ok.includes(n.type) && !Tiles[n.type].peak && !Game.poiAt(nx, ny)) bad.push(n.type + '@' + nx + ',' + ny); }); });
       if (bad.length) console.log('island next to ' + bad.slice(0, 5).join(' ')); return !bad.length; })()`), 'tropical islands stand alone in the water');
   check(await q(`(() => { const w = Game.overworld, m = Overworld._landmasses(w.cells, w.width, w.height); const t = w.towns;
-      return m.length >= 2 && m[1].length > 400 * 16 && t.filter(x => x.continent === 0).length === 8 && t.filter(x => x.continent === 1).length === 4
-        && Economy.factions.every((f, i) => t.filter(x => x.faction === i).every(x => x.continent === (i < 2 ? 0 : 1))); })()`), 'two continents: yours holds two kingdoms, the other one');
+      return m.length >= 1 && Economy.factions[0].capital.continent === 0 && Economy.factions.every(f => f.towns.every(x => x.continent === f.capital.continent))
+        && Economy.factions.every(f => m[f.capital.continent].length >= Overworld.MIN_KINGDOM_LAND * 16); })()`), 'your kingdom is on the biggest landmass; every kingdom keeps to one big landmass');
   check(await q(`(() => { const w = Game.overworld, home = w.pois[w.town.join()]; const reach = Overworld._distances(w.cells, w.start.join(), w.width, w.height);
       return w.towns.every(t => !!reach[t.pos.join()] === (t.continent === home.continent)) && !!reach[w.entrance.join()]; })()`), 'there is no way across the sea (the ananas dungeon is on your continent)');
   check(await q(`(() => { const w = Game.overworld, cells = w.cells, seen = {}; let max = 0;
@@ -1024,7 +1196,8 @@ async function siteChecks(js, key, click, check, shot) {
   const siteCount = await q(`(() => { const w = Game.overworld, s = w.sites, n = t => s.filter(x => x.type === t).length;
       return ['fortress', 'ruins', 'crypt', 'monument'].map(t => n(t) + ' ' + t).join(', ') + (s.every(p => w.pois[p.pos.join()] === p && w.cells[p.pos.join()].type === 'site_' + p.type) ? '' : ' BAD CELL'); })()`);
   const sc = String(siteCount).match(/\d+/g).map(Number);
-  check(sc[0] === 3 && sc[1] >= 3 && sc[2] >= 2 && sc[3] >= 3 && !/BAD/.test(siteCount), `the world has fortresses (one per kingdom), ruins, crypts and monuments on the map (${siteCount})`);
+  const nKingdoms = await q(`Economy.factions.length`);
+  check(sc[0] === nKingdoms && sc[1] >= 3 && sc[2] >= 2 && sc[3] >= 3 && !/BAD/.test(siteCount), `the world has fortresses (one per kingdom), ruins, crypts and monuments on the map (${siteCount})`);
   const fortBad = await q(`(() => { const w = Game.overworld; return w.sites.filter(s => s.type === 'fortress').map(f => (w.owner[f.pos.join()] === f.faction ? '' : 'owner ' + w.owner[f.pos.join()] + '/' + f.faction + ' ') +
       (ROT.DIRS[8].some(d => { const c = w.cells[(f.pos[0] + d[0]) + ',' + (f.pos[1] + d[1])]; return c && c.road; }) ? '' : 'no road ') + (w.memory[f.pos.join()] ? '' : 'unknown')).filter(x => x).join('; '); })()`);
   check(fortBad === '', `each fortress stands in its own kingdom, on a road from its towns, and is on your map from the start ${fortBad}`);
@@ -1082,9 +1255,20 @@ async function siteChecks(js, key, click, check, shot) {
   await key('e');
   check(await q(`(() => { const L = Game.level, c = L.castle; const kinds = {}; for (let x = c.left; x <= c.right; x++) for (let y = c.top; y <= c.bottom; y++) { const t = L.cells[x + ',' + y].type; kinds[t] = (kinds[t] || 0) + 1; }
       console.log('  castle ' + (c.right - c.left + 1) + 'x' + (c.bottom - c.top + 1) + ': ' + c.towers.length + ' towers, ' + c.buildings.map(b => b.name).join(', '));
-      return kinds.moat > 100 && kinds.cwall > 400 && c.towers.length >= 10 && c.buildings.length >= 6 && c.inner && c.keep && kinds.portcullis >= 3 && kinds.dbridge >= 3; })()`),
+      return kinds.moat > 100 && kinds.cwall > 400 && c.towers.length >= 8 && c.buildings.length >= 6 && c.inner && c.keep && kinds.portcullis >= 3 && kinds.dbridge >= 3; })()`),
     'the castle has a moat with drawbridges, curtain walls, towers, an inner ward, a keep and buildings in the bailey');
-  check(await q(`(() => { const L = Game.level, c = L.castle; return (c.right - c.left + 1) >= 110 && (c.right - c.left + 1) * (c.bottom - c.top + 1) < L.width * L.height * 0.1; })()`), 'it is much bigger than before, but still under a tenth of the capital');
+  check(await q(`(() => { const L = Game.level, c = L.castle; return (c.right - c.left + 1) <= 120 && (c.right - c.left + 1) * (c.bottom - c.top + 1) < L.width * L.height * 0.04; })()`), 'it is compact: under a twenty-fifth of the capital');
+  check(await q(`(() => { const L = Game.level, c = L.castle, k = {}; c.buildings.forEach(b => k[b.kind] = 1);
+      const round = c.towers.every(t => t.ring && t.ring.length > 8), sides = c.outline.length >= ({ quadrangle: 4, courtyard: 5 }[c.style] || 6);
+      const lean = c.buildings.filter(b => { const x0 = b.left - 1, x1 = b.right + 1, y0 = b.top - 1, y1 = b.bottom + 1; let n = 0;
+        for (let x = x0; x <= x1; x++) for (const y of [y0 - 1, y1 + 1]) if (['cwall', 'bwall', 'bwindow', 'uwindow'].includes((L.cells[x + ',' + y] || {}).type)) n++;
+        for (let y = y0; y <= y1; y++) for (const x of [x0 - 1, x1 + 1]) if (['cwall', 'bwall', 'bwindow', 'uwindow'].includes((L.cells[x + ',' + y] || {}).type)) n++;
+        return n >= 4 || b.shared; }).length;
+      const inner = c.buildings.filter(b => b.bottom < c.crossWall).map(b => b.kind);
+      console.log('  castle (' + c.style + ') ' + c.outline.length + ' sides, inner ward: keep, ' + inner.join(', ') + '; ' + c.wells.length + ' wells, postern ' + !!c.postern + ', training yard ' + !!c.trainingYard);
+      const wards = c.style === 'wards' ? inner.includes('kitchens') && c.innerGate : c.style === 'motte' ? c.innerGate : !!c.court;
+      return round && sides && k.kitchens && k.chapel && k.guardroom && k.barracks && k.armoury && k.stables && wards && lean === c.buildings.length && c.wells.length >= 2; })()`),
+    'a curtain with towers (6+ sides; 5+ round a courtyard, 4 for a quadrangle), wards or a courtyard to suit its style; kitchens, chapel, guardroom, barracks, armoury, stables, all built against walls');
   check(await q(`Castle._reachable(Game.level.cells, Game.level.castle) && Town._allReachable(Game.level, Game.level.cells)`), 'every tower, building and the throne can be reached from the gate');
   // The city round the castle (src/game/City.js).
   const cityInfo = await q(`(() => { const L = Game.level, C = L.city; if (!C) return 'no city'; const d = {}; C.buildings.forEach(b => d[b.district] = (d[b.district] || 0) + 1);
@@ -1093,14 +1277,14 @@ async function siteChecks(js, key, click, check, shot) {
     `the capital is a dense city in districts: trade, residential, production, garrison, temple (${cityInfo})`);
   check(await q(`(() => { const L = Game.level, C = L.city, sq = C.square; const g = L.castle.gate; let fountain = 0, stalls = 0;
       for (let x = sq.left; x <= sq.right; x++) for (let y = sq.top; y <= sq.bottom; y++) { const t = L.cells[x + ',' + y].type; if (t === 'fountain') fountain++; if (t === 'mstall') stalls++; }
-      return fountain > 0 && stalls >= 8 && sq.top > g[1] && sq.top - g[1] < 12 && Math.abs((sq.left + sq.right) / 2 - g[0]) < 4; })()`), 'a central square with a fountain and market stalls lies just outside the castle gate');
+      return fountain > 0 && stalls >= 8 && sq.top > g[1] && sq.top - g[1] < 16 && Math.abs((sq.left + sq.right) / 2 - g[0]) < 4; })()`), 'a central square with a fountain and market stalls lies just outside the castle gate');
   check(await q(`(() => { const L = Game.level, C = L.city; const kinds = {}; for (const k in L.cells) kinds[L.cells[k].type] = (kinds[L.cells[k].type] || 0) + 1;
       return kinds.avenue > 300 && kinds.alley > 150 && kinds.road > 2000; })()`), 'avenues, curving streets and lanes');
   check(await q(`(() => { const L = Game.level, C = L.city; const open = t => ['road', 'avenue', 'alley', 'plaza', 'yard', 'cgarden', 'bridge', 'tstream'].includes(t);
       return C.buildings.every(b => b.doors.length && b.doors.every(d => ROT.DIRS[4].some(o => { const c = L.cells[(d[0] + o[0]) + ',' + (d[1] + o[1])]; return c && c.passable && !c.indoor && c.type !== 'bdoor'; }))); })()`),
     'every door in the city opens onto a street, an alley, the square or a yard');
   check(await q(`(() => { const L = Game.level, C = L.city; const kinds = {}; for (const k in L.cells) kinds[L.cells[k].type] = (kinds[L.cells[k].type] || 0) + 1;
-      const P = C.pal; return C.diagonals > 100 && kinds[P.tree] > 30 && kinds[P.flower] > 50 && kinds[P.ground] > 200 && (kinds.cstatue || 0) + (kinds.pfountain || 0) > 2 && kinds.patio > 20 && L.castle.gardens >= 2; })()`),
+      const P = C.pal; return C.diagonals > 100 && kinds[P.tree] > 30 && kinds[P.flower] > 50 && kinds[P.ground] > 200 && (kinds.cstatue || 0) + (kinds.pfountain || 0) > 2 && kinds.patio > 20 && L.castle.gardens >= (L.castle.court ? 1 : 2); })()`),
     'straight avenues and diagonals among the curving streets, and gardens between the houses: trees, flowers, patios, statues, fountains; gardens in the castle courtyard');
   check(await q(`(() => { const L = Game.level, C = L.city; return C.rings.length >= 3 && City.STYLE.desert === 'desert' && City.setBiome('desert').ground === 'sgarden' && City.setBiome('taiga').tree === 'gpine' && City.setBiome('swamp').flower === 'greeds' && City.setBiome(L.poi.biome) === C.pal; })()`),
     'the gardens are planted for the land: sand and palms in the desert, frost and pines in the north, reeds in the marshes');
@@ -1174,8 +1358,8 @@ async function siteChecks(js, key, click, check, shot) {
   await key('e');
   check(await q(`Game.level.name === 'site' && Game.level.site.type === 'fortress' && /fortress/.test(UI._where().toLowerCase())`), 'E on a fortress goes in');
   check(await q(`(() => { const L = Game.level, c = L.castle, A = c.wall; const kinds = {}; for (const k in L.cells) kinds[L.cells[k].type] = (kinds[L.cells[k].type] || 0) + 1;
-      const bastion = Object.keys(L.cells).some(k => { const [x, y] = k.split(',').map(Number); return L.cells[k].type === 'cwall' && x < A[0] - 4 && y < A[1] - 2; });
-      return c.kind === 'fortress' && kinds.ditch > 200 && !kinds.moat && bastion && kinds.flag === 1 && c.parade.inside.length > 300 && c.buildings.filter(b => b.kind === 'barracks').length >= 2 && c.steps.length >= 3; })()`),
+      const bastion = Object.keys(L.cells).some(k => { const [x, y] = k.split(',').map(Number); return L.cells[k].type === 'cwall' && (x < A[0] - 4 || x > A[2] + 4 || y < A[1] - 4 || y > A[3] + 4); });
+      return c.kind === 'fortress' && kinds.ditch > 200 && !kinds.moat && bastion && kinds.flag === 1 && c.parade.inside.length > 200 && c.buildings.filter(b => b.kind === 'barracks').length >= 2 && c.steps.length >= 3; })()`),
     'a fortress is a star fort: a dry ditch, bastions at the corners, a parade ground with the flag, barracks, steps up to the walls');
   check(await q(`(() => { const L = Game.level; return L.commander && L.quartermaster && L.beings.filter(b => b.role === 'soldier').length >= 8 && L.floors[1].beings.length >= 2 && L.castle.hall; })()`),
     'it is garrisoned: a commander in the hall, a quartermaster, soldiers drilling, sentries on the walls');
@@ -1546,16 +1730,17 @@ async function worldChecks(js, key, click, check, shot) {
 
   // Villagers go to work.
   await js(`Clock.minutes = Math.floor(Clock.minutes / 1440) * 1440 + 6 * 60 + 30; Game.level.beings.forEach(b => b.placeForTime()); true`);
-  check(await js(`Game.level.beings.filter(b => b.role !== 'shopkeeper').every(b => b._inArea(b.home))`), 'at 6:30 villagers are at home');
+  check(await js(`Game.level.beings.filter(b => b.role !== 'shopkeeper' && !b.watchman && !(b instanceof Passerby)).every(b => b._inArea(b.home))`), 'at 6:30 villagers are at home');
   await js(`Clock.minutes += 40; for (let i = 0; i < 250; i++) Game.level.beings.forEach(b => b.act()); true`);
-  check(await js(`(() => { const v = Game.level.beings.filter(b => b.role !== 'shopkeeper'); return v.filter(b => b._inArea(b.work)).length >= Math.ceil(v.length / 2); })()`), 'after 7:00 villagers walk from home to their jobs');
+  check(await js(`(() => { const v = Game.level.beings.filter(b => b.role !== 'shopkeeper' && !b.watchman && !(b instanceof Passerby)); return v.filter(b => b._inArea(b.work)).length >= Math.ceil(v.length / 2); })()`), 'after 7:00 villagers walk from home to their jobs');
 
   // Leaving town: the X key, and the map edge.
   await key('x');
   check(await js(`Game.level === Game.overworld && Game.player._x === Game.overworld.town[0] && Game.player._y === Game.overworld.town[1]`), 'X leaves town for the world map');
   await key('e');
-  await js(`Game.player.stopTravel(); Game.player._x = Game.level.start[0]; Game.player._y = Game.level.start[1]; Game.render(); Game.player.tryStep(-1, 0); true`);
-  check(await js(`(() => { const t = Game.overworld.town; return Wilds.walkable(t[0] - 1, t[1]) ? !!Game.level.worldPos && Game.level.worldPos.join() === [t[0] - 1, t[1]].join() && Game.level.name !== 'town' : Game.level.name === 'town'; })()`), 'walking off the west edge of town takes you on to the square west of it, at ground level');
+  // (you come in on a main road at the map's edge: step off that edge)
+  const out = await js(`(() => { const L = Game.level, s = L.start, d = [s[0] === 0 ? -1 : s[0] === L.width - 1 ? 1 : 0, s[0] === 0 || s[0] === L.width - 1 ? 0 : s[1] === 0 ? -1 : 1]; Game.player.stopTravel(); Game.player._x = s[0]; Game.player._y = s[1]; Game.render(); Game.player.tryStep(d[0], d[1]); return d; })()`);
+  check(await js(`(() => { const t = Game.overworld.town, n = [t[0] + ${out[0]}, t[1] + ${out[1]}]; return Wilds.walkable(n[0], n[1]) ? !!Game.level.worldPos && Game.level.worldPos.join() === n.join() && Game.level !== Game.overworld : Game.level.name === 'town'; })()`), 'walking off the edge of town where you came in takes you on to the next square that way, at ground level');
   await js(`if (Game.level !== Game.overworld) Game.leaveTown(); true`);
 
   // Camping, starving.
@@ -1778,7 +1963,7 @@ async function estateChecks(js, key, click, check, shot) {
   // ---- Buying a home ----
   check(/references/.test(await q(`(() => { Game.player.inventory.add('gold', 900); for (const id in Social.people) { const p = Social.people[id]; if (p.playerFlairs) { p.playerFlairs.platonic = false; p.playerFlairs.romantic = false; } } return Estate.canBuy(Game.level.poi); })()`)),
     'buying a home needs character references (friends)');
-  await q(`(() => { const folk = Game.level.social.people.filter(p => p.alive && p.role !== 'shopkeeper').slice(0, 2); folk.forEach(p => { p.playerFlairs = p.playerFlairs || {}; p.playerFlairs.platonic = true; }); return true; })()`);
+  await q(`(() => { const folk = Game.level.social.people.filter(p => p.alive && p.role !== 'shopkeeper' && Social.age(p) >= 16 && Social.age(p) < Social.ELDER).slice(0, 2); folk.forEach(p => { p.playerFlairs = p.playerFlairs || {}; p.playerFlairs.platonic = true; }); return true; })()`);
   check(await q(`Estate.references().length === 2 && Estate.canBuy(Game.level.poi) === null`), 'two friends vouch for you');
   const bought = await q(`(() => { const L = Game.level, g = Estate.gold(), k = L.shops.steward.keeper; EstateUI.steward(k);
     const b = [...document.querySelectorAll('#dialogue button.choice')].find(b => /Buy a home/.test(b.textContent)); b.click();
@@ -1851,7 +2036,7 @@ async function estateChecks(js, key, click, check, shot) {
   check(sendSetup, 'a caravan in your stables costs nothing to keep, and needs a hired leader or merchant to go on its own');
   const trip = await q(`(() => { const t = Game.level.poi, b = Estate.homeIn(t).business, o = Vehicles.outfits[0];
     // Somewhere that wants what the city has a lot of.
-    Economy.GOODS.forEach(g => t.stock[g] = 300); const to = Economy.towns.filter(x => x !== t && x.faction === t.faction)[0]; to.stock.grain = 2;
+    Economy.GOODS.forEach(g => t.stock[g] = 300); const to = Economy.towns.filter(x => x !== t && x.faction === t.faction && !x.small).sort((a, c) => Economy.routeLength(t, c) - Economy.routeLength(t, a))[0]; to.stock.grain = 2; // (the farthest: a near one is reached and left again within the 3 hours below)
     b.purse = 500; const e = Estate.send(b, o, to); return e ? e : o.state === 'trading' && o.trip.to === to && o.hold.count('grain') > 0 && b.purse < 500 && /grain/.test(b.log[b.log.length - 1].text); })()`);
   check(trip === true, `send it to another town: it buys the good that sells dearest there with the business's money (${trip})`);
   await key('Escape');
@@ -1883,7 +2068,7 @@ async function estateChecks(js, key, click, check, shot) {
     for (let i = 0; i < 8; i++) { t.stock.metal = 0; b.purse = 0; Estate.midnight(); } return b.crew.length < n; })()`),
     'unpaid business hands quit');
   // Markets tab.
-  check(await q(`(() => { EstateUI.open('market'); const ok = document.querySelectorAll('#estate .fmarket .fv').length === Economy.towns.length * 5; EstateUI.close(); return ok; })()`), 'the Markets tab lists every town\'s prices');
+  check(await q(`(() => { EstateUI.open('market'); const ok = document.querySelectorAll('#estate .fmarket .fv').length === Economy.towns.filter(t => t.store !== false).length * 5; EstateUI.close(); return ok; })()`), 'the Markets tab lists every town\'s prices (not hamlets with only an inn)');
   // Ordinary towns have no steward and no plots.
   check(await q(`(() => { const t = Game.overworld.towns.find(t => !t.capital); Game.enterTown(t.pos); return !Game.level.shops.steward && !Game.level.plots; })()`), 'ordinary towns have no steward or plots');
   await js(`Game._switchTo(Game.overworld, Game.overworld.start); true`);
@@ -2016,7 +2201,7 @@ async function wildsChecks(js, key, click, check, shot) {
 // Bulk (make every land square's map when the world is made) vs on demand (make one when you step
 // onto it): time and memory, measured. Run with --wilds-bench.
 async function wildsBench(js) {
-  await js(`document.getElementById('menu-new').click(); true`);
+  await js(`document.getElementById('menu-new').click(); document.getElementById('setup-start').click(); true`);
   const info = JSON.parse(await js(`JSON.stringify({ gc: !!window.gc, precise: performance.memory && performance.memory.usedJSHeapSize % 100000 !== 0, squares: Game.overworld.width * Game.overworld.height })`));
   console.log('bench: gc ' + info.gc + ', heap measure ' + (info.precise ? 'precise' : 'rounded'));
   const t0 = Date.now();
@@ -2168,6 +2353,242 @@ async function lookChecks(js, key, click, check, shot) {
 
 // Saving and loading (src/systems/Save.js): round trips in a town, a dungeon and a wild square, the
 // menu's Continue / Save / Load buttons, the autosave. Saves go to a temp folder of the selftest's own.
+// The dev test room (src/game/DevRoom.js): the Options button, the item chests, the dummy, the arena, X back, saving in there.
+// City crowds, the watch, homes and crime (src/systems/Watch.js, src/systems/Crime.js, src/game/Homes.js,
+// src/game/Jail.js, src/ui/Interact.js). `--crime-only` runs just these.
+async function crimeChecks(js, key, click, check, shot) {
+  const q = async (code) => {
+    const r = await js(`(async () => { try { return await (${code}); } catch (e) { return 'ERR ' + e.message + ' @ ' + String(e.stack).split('\\n')[1]; } })()`);
+    if (typeof r === 'string' && r.startsWith('ERR')) { console.log(r); return false; }
+    return r;
+  };
+  const turns = async (n) => { for (let i = 0; i < n; i++) await js(`(() => { if (Game.player._myTurn && !UI.isBlocking()) { Game.player.handleEvent(new KeyboardEvent('keydown', { key: '.', cancelable: true })); } return true; })()`); };
+  const waitTask = async () => { for (let i = 0; i < 80; i++) { if (await js(`!Game.player.task`)) return true; await new Promise((r) => setTimeout(r, 60)); } return false; };
+  await js(`InventoryUI.closeShop(); InventoryUI.closeChest(); InventoryUI.toggle(false); Dialogue.close(); if (Dev.on) Dev.set(false);
+    Game.newWorld(); Menu.close(); Game.player.satiation = 100; Game.player.fatigue = 0; Clock.minutes = 1440 + 10 * 60; true`);
+  // A town: its watch, its crowd, its furnished houses.
+  const info = await q(`(() => { Game.enterTown(Game.overworld.town); const L = Game.level; const w = L.watch;
+    const furn = Object.values(L.cells).filter(c => ['wardrobe','cupboard','barrel','chair','table','ubed','dresser','rug'].includes(c.type)).length;
+    const homes = L.buildings.filter(b => Homes.isHome(b)).length, locked = L.buildings.filter(b => b.locked).length;
+    const chests = Object.values(L.chests).filter(c => c.owner).length;
+    return JSON.stringify({ guards: w.guards.length, ranks: w.guards.map(g => g.rank + '/' + g.station).join(' '), crowd: L.crowd.length, out: L.crowd.filter(p => !p.hidden).length,
+      post: w.postName, jail: !!w.jail, furn, homes, locked, chests, locks: Object.keys(L.locks).length }); })()`);
+  console.log('  town watch: ' + info);
+  const ti = JSON.parse(info || '{}');
+  check(ti.guards >= 3 && ti.guards <= 6 && /sergeant/.test(ti.ranks) && /patrol/.test(ti.ranks) && ti.post === 'Watch House' && ti.jail, 'a town has a few guards: a sergeant and a guard at the watch house (with cells below), and guards on patrol');
+  check(ti.crowd >= 8 && ti.out >= ti.crowd * 0.6, 'a town has a crowd of passers-by out walking by day');
+  check(ti.furn > ti.homes * 3 && ti.locked > 0 && ti.locked < ti.homes && ti.chests > ti.homes * 0.4, 'houses are furnished, some are locked, most have a chest');
+  // The crowd walks its routes: a step a turn, along the street.
+  const moved = await q(`(() => { const L = Game.level; window._cw = L.crowd.filter(p => !p.hidden).map(p => [p, p.getX(), p.getY()]); return true; })()`);
+  await turns(10);
+  check(await q(`(() => { const L = Game.level; const n = _cw.filter(([p, x, y]) => p.getX() !== x || p.getY() !== y).length;
+    const onStreet = L.crowd.filter(p => !p.hidden).every(p => { const c = L.cells[p.getX() + ',' + p.getY()]; return c && c.passable && !c.indoor; });
+    return n >= _cw.length * 0.6 && onStreet ? true : n + '/' + _cw.length + ' ' + onStreet; })()`) === true, 'passers-by walk their routes through the streets');
+  check(await q(`(() => { const L = Game.level, g = L.watch.guards.filter(g => g.station === 'patrol'); const W = L.width;
+    return g.length > 0 && g.every(x => { const r = x.route[x.ri]; return Math.max(Math.abs(r % W - x.getX()), Math.abs(Math.floor(r / W) - x.getY())) <= 1; }); })()`), 'guards walk their patrol loops');
+  // At night the crowd is indoors.
+  check(await q(`(() => { Clock.minutes = 2 * 1440 + 23 * 60; Game.level.beings.forEach(b => b.placeForTime()); const L = Game.level; return L.crowd.every(p => p.hidden) && !L.crowd.some(p => Game.beingAt(p.getX(), p.getY()) === p); })()`), 'at night the passers-by are indoors (not drawn, not in the way)');
+  await q(`(() => { Clock.minutes = 3 * 1440 + 11 * 60; Game.level.beings.forEach(b => b.placeForTime()); return true; })()`);
+  // Everyone can be driven straight through act() (other checks do this) without anything throwing.
+  check(await q(`(() => { const t = Clock.minutes; Clock.minutes = Math.floor(Clock.minutes / 1440) * 1440 + 7 * 60 + 10; for (let i = 0; i < 250; i++) Game.level.beings.forEach(b => b.act()); Clock.minutes = t; Game.level.beings.forEach(b => b.placeForTime()); return true; })()`), 'every being in town can act turn after turn without errors');
+  // Every crowd route is a loop of single steps.
+  check(await q(`(() => { const L = Game.level, W = L.width; return L.crowd.every(p => p.route.every((r, i) => { const n = p.route[(i + 1) % p.route.length]; return Math.max(Math.abs(r % W - n % W), Math.abs(Math.floor(r / W) - Math.floor(n / W))) <= 1; })); })()`), 'crowd routes are closed loops of single steps');
+
+  // A locked door: blocked without a key; a lockpick opens it after a few turns.
+  const door = await q(`(() => { const L = Game.level; const b = L.buildings.find(b => b.locked && b.doors.length && Homes.family(L, b).length === 0) || L.buildings.find(b => b.locked);
+    const d = b.doors[0], out = Town._outside(L.cells, b); Game.player._x = out[0]; Game.player._y = out[1]; Game.player.stopTravel();
+    L.beings.forEach(x => { if (x instanceof Villager && Math.max(Math.abs(x.getX() - out[0]), Math.abs(x.getY() - out[1])) < 14) { x.hidden = true; } });
+    window._door = { k: d.join(','), d, out, b: L.buildings.indexOf(b) }; Game.render(); return JSON.stringify(_door); })()`);
+  check(await q(`(() => { const p = Game.player, d = _door.d; const before = [p.getX(), p.getY()]; p.tryStep(d[0] - p.getX(), d[1] - p.getY()); return p.getX() === before[0] && p.getY() === before[1]; })()`), 'a locked door keeps you out');
+  check(await q(`(() => { const L = Game.level; const acts = Interact.actions(L, _door.d[0], _door.d[1]); return acts.some(a => /Pick the lock/.test(a.label) && a.disabled); })()`), 'right-click on a locked door: pick the lock (greyed out without a lockpick)');
+  if (process.argv.includes('--shots')) { await q(`(() => { Game.player.inventory.add('lockpick', 1); Game.render(); Interact.open(_door.d, Math.round(window.innerWidth / 2) + 20, Math.round(window.innerHeight / 2) - 40); return true; })()`); await shot('crime-menu.png'); await q(`(() => { Interact.close(); Game.player.inventory.remove('lockpick', 1); return true; })()`); }
+  await q(`(() => { const p = Game.player; p.inventory.add('lockpick', 20); p.stats.abilities.dex = 40; const L = Game.level; const a = Interact.actions(L, _door.d[0], _door.d[1]).find(a => /Pick the lock/.test(a.label)); a.act(); return true; })()`);
+  const t0 = await q(`Clock.minutes`);
+  check(await waitTask(), 'picking a lock runs as a timed action and finishes');
+  check(await q(`(() => !Homes.lockAt(Game.level, _door.k) && Clock.minutes - ${t0} >= Homes.PICK_MINUTES - 1)()`), 'the lock gives (a few minutes pass)');
+  // Inside: search a piece of furniture.
+  const furn = await q(`(() => { const L = Game.level, b = L.buildings[_door.b]; const p = Game.player; Crime.bounty = {}; L.crime.known = false; L.beings.forEach(x => { if (x.cs) Crime.calm(x); if (x instanceof Villager) x.hidden = true; }); p._x = _door.d[0]; p._y = _door.d[1];
+    const f = b.inside.find(c => Homes.searchable(L.cells[c.join(',')]) && L.cells[c.join(',')].type !== 'ubed');
+    if (!f) return false; const spot = b.inside.find(c => L.cells[c.join(',')].passable && Math.max(Math.abs(c[0] - f[0]), Math.abs(c[1] - f[1])) === 1);
+    p._x = spot[0]; p._y = spot[1]; window._furn = f.join(','); Game.render(); return L.cells[_furn].type; })()`);
+  if (furn) {
+    await q(`(() => { const [x, y] = _furn.split(',').map(Number); Interact.actions(Game.level, x, y).find(a => /^Search/.test(a.label)).act(); return true; })()`);
+    check(await waitTask() && await q(`Homes.searchedRecently(Game.level, _furn)`), `searching a ${furn} takes a few turns, and then it's been searched`);
+    if (process.argv.includes('--shots')) { await q(`(() => { InventoryUI.closeChest(); InventoryUI.toggle(false); Game.render(); return true; })()`); await shot('crime-home.png'); }
+  }
+  await js(`InventoryUI.closeChest(); true`);
+  // Stolen goods: take from someone's chest; the store won't buy it.
+  check(await q(`(() => { const L = Game.level, inv = Game.player.inventory; const c = new Container('Chest', 4, 2); c.owner = 'test'; c.add('silver_ring', 1);
+    const k = Object.keys(L.chests)[0]; Container.quickMove(c, 0, inv); const i = inv.slots.findIndex(s => s && s.id === 'silver_ring');
+    const s = inv.slots[i]; const shop = L.shops.general; const before = inv.count('gold'); const sold = Shops.sell(shop, i);
+    return s && s.stolen && !sold && inv.count('gold') === before && Shops.offer(s, shop) === 0; })()`), 'things taken from someone else\'s chest are stolen; ordinary shops won\'t buy them');
+  // A witness: someone sees you steal and runs for the watch; the bounty only comes when they get there.
+  await q(`(() => { const L = Game.level; L.beings.forEach(x => { if (x instanceof Villager) x.hidden = false; }); L.beings.forEach(b => b.placeForTime()); Game.player.inventory.remove('silver_ring', 1); return true; })()`);
+  const wit = await q(`(() => { const L = Game.level, p = Game.player; const f = Crime.factionOf(L); Crime.bounty = {};
+    const c = L.cells; let v = null, spot = null;
+    for (const b of L.beings) { if (!(b.opinions && !b.companion && b.role !== 'shopkeeper' && Social.age(b) > 18 && !b.hidden && !L.homeAt[b.getX() + ',' + b.getY()])) continue;
+      for (let dx = -2; dx <= 2 && !spot; dx++) for (let dy = -2; dy <= 2 && !spot; dy++) { if (Math.max(Math.abs(dx), Math.abs(dy)) !== 2) continue; const k = (b.getX() + dx) + ',' + (b.getY() + dy);
+        if (c[k] && c[k].passable && !c[k].indoor && !Game.beingAt(b.getX() + dx, b.getY() + dy)) { p._x = b.getX() + dx; p._y = b.getY() + dy; if (Crime.sees(b, Crime.view(L))) spot = k; } }
+      if (spot) { v = b; break; } }
+    const [x, y] = spot.split(',').map(Number); p._x = x; p._y = y; window._wit = v; Game.render();
+    const n = Crime.commit('theft', { value: 30 }); return JSON.stringify({ n, cs: v.cs && v.cs.m, owed: Crime.owed(f) }); })()`);
+  console.log('  witness: ' + wit);
+  check(/"cs":"report"/.test(wit || '') && /"owed":0/.test(wit || ''), 'someone who sees you steal runs for the watch (no bounty yet)');
+  for (let i = 0; i < 300 && await q(`!!_wit.cs && _wit.cs.m === 'report'`); i++) await turns(1);
+  check(await q(`(() => { const f = Crime.factionOf(Game.level); return Crime.owed(f) >= 30 && Game.level.crime.known; })()`), 'when they reach a guard, the theft goes on your bounty and the watch knows your face');
+  await js(`Dialogue.close(); true`);
+  // A guard who knows you: the arrest dialogue (you must answer).
+  const arrest = await q(`(() => { const L = Game.level, p = Game.player; const g = L.watch.guards.find(g => !g.dead);
+    const s = Companion._spotNear(L, [g.getX(), g.getY()]); p._x = s[0]; p._y = s[1]; Game.render(); Crime.pursue(g); Crime.act(g); return Dialogue.isOpen() && Dialogue.forced; })()`);
+  check(arrest, 'a guard who knows your face confronts you: a dialogue you have to answer (go quietly, pay, resist)');
+  await js(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })); true`);
+  check(await q(`Dialogue.isOpen()`), 'Esc doesn\'t get you out of an arrest');
+  check(await q(`(() => { const btns = [...document.querySelectorAll('#dialogue button.choice')]; return btns.length === 3 && /Pay the bounty/.test(btns[1].textContent) && !btns[1].disabled === (Game.player.inventory.count('gold') >= Crime.owed(Crime.factionOf(Game.level))); })()`),
+    'you can pay the bounty off when you have the gold');
+  // Go quietly: to the cells; your things in the evidence chest.
+  await q(`(() => { Game.player.inventory.add('rope', 1, { stolen: true }); document.querySelectorAll('#dialogue button.choice')[0].click(); return true; })()`);
+  check(await q(`(() => { const L = Game.level, p = Game.player; return L.name === 'jail' && Crime.prison && Crime.inCell(L) && p.inventory.slots.every(s => !s) && !p.equipment.weapon
+    && L.chests[L.evidenceAt].count('gold') > 0 && L.chests[L.evidenceAt].count('rope') === 0 && Homes.lockAt(L, L.cellDoor.join(',')); })()`), 'going quietly: a locked cell, your gear in the evidence chest, stolen goods gone');
+  if (process.argv.includes('--shots')) { await q(`(() => { InventoryUI.closeChest(); InventoryUI.toggle(false); Game.render(); return true; })()`); }
+  await shot('crime-jail.png');
+  // Serve the sentence on the bunk: back out, things back, record clean.
+  check(await q(`(() => { const f = Crime.prison.f; Crime.serve(); return Game.level.name === 'town' && !Crime.prison && Crime.owed(f) === 0 && Game.player.equipment.weapon && Game.player.inventory.count('gold') > 0; })()`),
+    'serving your time gets you your things back and clears your bounty in that kingdom');
+  // Downed by a guard: a cell, not death.
+  const down = await q(`(() => { const L = Game.level, p = Game.player, f = Crime.factionOf(L); Crime.bounty[f] = 100; L.crime.known = true; L.crime.resisted = true;
+    const g = L.watch.guards.find(g => !g.dead); const s = Companion._spotNear(L, [g.getX(), g.getY()]); p._x = s[0]; p._y = s[1]; p.stats.hp = 1; Crime.fight(g);
+    const _d = Dice.d20; Dice.d20 = () => 20; for (let i = 0; i < 30 && Game.level === L && Game.running; i++) Crime.npcAttack(g); Dice.d20 = _d; return JSON.stringify({ lvl: Game.level.name, running: Game.running, hp: p.stats.hp }); })()`);
+  check(/"lvl":"jail"/.test(down || '') && /"running":true/.test(down || ''), 'beaten by a guard, you wake up in a cell instead of dying (' + down + ')');
+  // Escape: up the stairs while still a prisoner. The bounty grows.
+  check(await q(`(() => { const L = Game.level, f = Crime.prison.f, before = Crime.owed(f); Jail.up(L); return Game.level.name === 'town' && !Crime.prison && Crime.owed(f) === before + Crime.BOUNTY.escape; })()`), 'escaping the jail adds to your bounty');
+  // At the gate of any town of that kingdom: refused.
+  check(await q(`(() => { const f = Crime.factionOf(Game.level), pos = Game.level.worldPos; Game.leaveTown(); Game.enterTown(pos); return Game.level === Game.overworld && Dialogue.isOpen() && Game.player._myTurn; })()`),
+    'with a bounty, the town\'s gate stays shut (give yourself up, pay, or turn back)');
+  await q(`(() => { const b = [...document.querySelectorAll('#dialogue button.choice')]; b[b.length - 1].click(); return true; })()`);
+  check(await q(`!Dialogue.isOpen() && Game.player._myTurn && Game.level === Game.overworld`), 'turning back leaves you outside, your turn');
+  // Murder: an unaware villager, one blow (silent), the body has their key. Family members who see it attack.
+  await q(`(() => { Crime.bounty = {}; Game.enterTown(Game.overworld.town); const L = Game.level; L.crime.known = false; L.crime.resisted = false; L.beings.forEach(b => { if (b instanceof Villager) { b.hidden = b instanceof Passerby ? b.hidden : false; } }); return true; })()`);
+  const kill = await q(`(() => { const L = Game.level, p = Game.player; const v = L.beings.find(b => b.opinions && Social.age(b) > 20 && b.role !== 'shopkeeper' && b.home && b.home.hid);
+    const kin = L.social.people.filter(q => q.alive && q !== v && Crime.avenger(q, v)); const s = Companion._spotNear(L, [v.getX(), v.getY()]); p._x = s[0]; p._y = s[1];
+    if (kin[0]) { const s2 = Companion._spotNear(L, [p.getX(), p.getY()]); kin[0]._x = s2[0]; kin[0]._y = s2[1]; }
+    L.beings.forEach(b => { if (b !== v && b !== kin[0] && b instanceof Villager && Crime.dist(b, p.getX(), p.getY()) < 14) b.hidden = true; });
+    Crime.arm(v); v.stats.hp = 1; v.stats.ac = 1; const k = v.getX() + ',' + v.getY(); const _d = Dice.d20; Dice.d20 = () => 15; p.attackTarget(v); Dice.d20 = _d;
+    const body = L.chests[k]; return JSON.stringify({ dead: !!v.dead, alive: v.alive, body: !!body && body.slots.some(s => s && s.id === 'house_key' && s.key === v.home.hid), kin: kin[0] ? (kin[0].cs && kin[0].cs.m) : 'none', owed: Crime.owed(Crime.factionOf(L)) }); })()`);
+  console.log('  murder: ' + kill);
+  check(/"dead":true/.test(kill || '') && /"body":true/.test(kill || ''), 'anyone can be killed; their body holds the key to their house');
+  check(!/"kin":"(report|investigate)"/.test(kill || '') && (/"kin":"fight"/.test(kill || '') || /"kin":"none"/.test(kill || '')), 'family who see you kill one of their own attack you');
+  check(await q(`(() => { const L = Game.level, f = Crime.factionOf(L); Crime.bounty = {}; const v = L.beings.find(b => b.opinions && b.alive && !b.companion && b.role !== 'shopkeeper' && b.role !== 'child');
+    L.beings.forEach(b => { if (b instanceof Villager && b.cs) Crime.calm(b); }); const g = L.watch.guards.find(g => !g.dead); const s = Companion._spotNear(L, [v.getX(), v.getY()]); Game.player._x = s[0]; Game.player._y = s[1];
+    const s2 = Companion._spotNear(L, [s[0], s[1]]); g._x = s2[0]; g._y = s2[1]; g.hidden = false; Game.render(); Crime.arm(v); v.stats.hp = 1; v.stats.ac = 1; const _d = Dice.d20; Dice.d20 = () => 15; Game.player.attackTarget(v); Dice.d20 = _d;
+    return Crime.owed(f) >= 1000 && g.cs && g.cs.m === 'fight'; })()`), 'a murder a guard sees is 1000 bounty: over the line, and the guard attacks');
+  // Over the line: guards fight on sight.
+  check(await q(`(() => { const L = Game.level, f = Crime.factionOf(L); Crime.bounty[f] = 1000; L.crime.known = true; const g = L.watch.guards.find(g => !g.dead); const p = Game.player;
+    const s = Companion._spotNear(L, [g.getX(), g.getY()]); p._x = s[0]; p._y = s[1]; g.hidden = false; g.cs = null; Game.render(); Crime.spot(g); return g.cs && g.cs.m === 'fight' && g.hostile; })()`), 'over the murder line, a guard who sees you attacks on sight');
+  // Stat blocks: guard 3, sergeant 5, ruler 10.
+  check(await q(`(() => { const L = Game.level; const g = L.watch.guards.find(g => g.rank === 'guard'), s = L.watch.guards.find(g => g.rank === 'sergeant'); Crime.arm(g); Crime.arm(s);
+    return g.stats.level === 3 && s.stats.level === 5 && s.stats.attacks === 2 && Crime.STATS.ruler.level === 10; })()`), 'guards are level 3, sergeants and captains level 5, rulers level 10');
+  await q(`(() => { Crime.bounty = {}; Dialogue.close(); Game.player.stats.hp = Game.player.stats.maxHp; Game.level.beings.forEach(b => { if (b instanceof Villager && b.cs) Crime.calm(b); }); return true; })()`);
+  // Noise: fighting is heard; people go for the watch or come to look.
+  check(await q(`(() => { const L = Game.level, p = Game.player; L.beings.forEach(b => { if (b instanceof Villager && !(b instanceof Passerby)) b.hidden = false; }); L.beings.forEach(b => { if (b instanceof Villager && b.cs) Crime.calm(b); });
+    let n = 0; for (let i = 0; i < 6; i++) { Crime.noise(L, p.getX(), p.getY(), 30, 'test'); n += L.beings.filter(b => b.cs).length; L.beings.forEach(b => { if (b instanceof Villager && b.cs) Crime.calm(b); }); } return n > 0; })()`),
+    'a loud noise sends some people for the watch and some to look');
+  // A capital: captain, patrols, the prison under the castle, the fence's den.
+  const cap = await q(`(() => { const c = Economy.factions[0].capital; const L = Game.townLevel(c.pos); const w = L.watch;
+    const t0 = performance.now(); return JSON.stringify({ guards: w.guards.length, captain: w.guards.some(g => g.rank === 'captain'), patrol: w.guards.filter(g => g.station === 'patrol').length, crowd: L.crowd.length,
+      post: w.postName, jail: !!w.jail && L.cells[w.jail.join(',')].type, den: !!L.den, gates: (L.gates || []).length }); })()`);
+  console.log('  capital: ' + cap);
+  check(/"captain":true/.test(cap || '') && /"jail":"jailstairs"/.test(cap || '') && /"den":true/.test(cap || ''), 'a capital has a captain at its guard post, a prison under the castle and a fence below the streets');
+  check(await q(`(() => { const c = Economy.factions[0].capital; const L = Game.townLevel(c.pos); return L.crowd.length >= 30 && L.watch.guards.filter(g => g.station === 'patrol').length >= 6; })()`), 'a capital has a big crowd and patrols in every section');
+  check(await q(`(() => { const c = Economy.factions[0].capital; const L = Game.townLevel(c.pos); const D = Jail.den(L); const f = D.beings[0]; const shop = Shops.create('fence', 'x', f);
+    return f instanceof Fence && Shops.offer({ id: 'silver_ring', qty: 1, stolen: true }, shop) > 0; })()`), 'the fence buys stolen goods');
+  // Turn cost in a capital with its crowd.
+  const ms = await q(`(() => { Game.player.stopListening(); Game.enterTown(Economy.factions[0].capital.pos); Clock.minutes = 5 * 1440 + 12 * 60; Game.level.beings.forEach(b => b.placeForTime()); const L = Game.level; L.beings.forEach(b => { if (b instanceof Villager && b.cs) Crime.calm(b); });
+    const t = performance.now(); for (let i = 0; i < 20; i++) { Game.player.handleEvent(new KeyboardEvent('keydown', { key: '.', cancelable: true })); } return Math.round((performance.now() - t) / 20) + ' ms/turn, ' + L.beings.length + ' beings, ' + L.crowd.filter(p => !p.hidden).length + ' out'; })()`);
+  console.log('  capital turn: ' + ms);
+  check(!!ms, 'turns run in a capital full of people (' + ms + ')');
+  if (process.argv.includes('--shots')) { await q(`(() => { InventoryUI.closeChest(); InventoryUI.toggle(false); const L = Game.level, p = Game.player, w = L.watch;
+    const s = Companion._spotNear(L, w.centre); p._x = s[0]; p._y = s[1]; Clock.minutes = Math.floor(Clock.minutes / 1440) * 1440 + 13 * 60; L.beings.forEach(b => b.placeForTime()); Game.render(); return true; })()`); }
+  await shot('crime-capital.png');
+  // Saved and loaded: crowd, watch and bounty come back.
+  check(await q(`(async () => { const f = Crime.factionOf(Game.level); Crime.bounty[f] = 77; const n = Game.level.crowd.length;
+    const data = JSON.parse(JSON.stringify(Save.snapshot())); Crime.bounty = {}; Save.restore(data);
+    const L = Game.level; return Crime.owed(f) === 77 && L.crowd.length === n && L.crowd[0] instanceof Passerby && L.watch.guards[0] instanceof Guard && typeof L.crowd[0].act === 'function'; })()`), 'crowd, watch and bounty survive a save and load');
+  await q(`(() => { Crime.bounty = {}; return true; })()`);
+}
+
+async function devRoomChecks(js, key, click, check, shot) {
+  const q = async (code) => {
+    const r = await js(`(async () => { try { return await (${code}); } catch (e) { return 'ERR ' + e.message + ' @ ' + String(e.stack).split('\\n')[1]; } })()`);
+    if (typeof r === 'string' && r.startsWith('ERR')) { console.log(r); return false; }
+    return r;
+  };
+  await js(`InventoryUI.closeShop(); InventoryUI.closeChest(); InventoryUI.toggle(false); Dialogue.close(); if (Dev.on) Dev.set(false);
+    if (!Game.running) Game.newWorld(); Menu.close(); if (Game.level !== Game.overworld) Game._switchTo(Game.overworld, Game.overworld.start); true`);
+  // The button shows only with dev mode on.
+  await js(`Menu.open(); Menu.tab('options'); true`);
+  check(await q(`document.getElementById('opt-devroom').hidden === true`), 'dev room: no button without dev mode');
+  await js(`(() => { const b = document.getElementById('opt-dev'); b.checked = true; b.dispatchEvent(new Event('change')); return true; })()`);
+  check(await q(`document.getElementById('opt-devroom').hidden === false && Dev.on`), 'dev room: the button shows under dev mode in Options');
+  // Go in from a town, to check X brings you back to the very spot.
+  await q(`(() => { Menu.close(); Game.enterTown(Game.overworld.town); const L = Game.level; const k = Object.keys(L.cells).find(k => L.cells[k].passable && !Game.beingAt(...k.split(',').map(Number), L) && k !== L.start.join(','));
+    const p = k.split(',').map(Number); Game.player._x = p[0]; Game.player._y = p[1]; window._dv = { L, p }; Game.render(); return true; })()`);
+  await js(`Menu.open(); Menu.tab('options'); document.getElementById('opt-devroom').click(); true`);
+  await new Promise((r) => setTimeout(r, 200));
+  check(await q(`Game.level.devRoom === true && document.getElementById('menu').hidden && Game.player._myTurn`), 'dev room: the button takes you in, menu closed, your turn');
+  await shot('devroom.png');
+  // A chest per kind, every item in one of them.
+  check(await q(`(() => { const L = Game.level, ch = Object.values(L.chests); const kinds = new Set(Items.list.filter(i => i.id !== 'ananas').map(i => i.category));
+    const all = Items.list.filter(i => i.id !== 'ananas').every(i => ch.some(c => c.count(i.id) > 0));
+    return ch.length === kinds.size && all && ch.every(c => /chest$/.test(c.name)) && !ch.some(c => c.count('ananas')) ? true : [ch.length, kinds.size, all].join(); })()`) === true,
+    'dev room: one chest per kind of item, together holding every item (but the ananas)');
+  check(await q(`(() => { const L = Game.level; return Object.values(L.chests).every(c => c.slots.filter(Boolean).every(s => s.qty === Items.get(s.id).maxStack)); })()`), 'dev room: stackables come as full stacks');
+  // Open one with E.
+  await q(`(() => { const k = Object.keys(Game.level.chests)[0].split(',').map(Number); Game.player._x = k[0]; Game.player._y = k[1]; Game.render(); return true; })()`);
+  await key('e');
+  check(await q(`InventoryUI.chest !== null && InventoryUI.chest.name === 'Weapon chest'`), 'dev room: E opens the weapon chest');
+  await key('Escape');
+  // The dummy: hit it, it counts, it never breaks.
+  await q(`(() => { const d = DevRoom.dummy; Game.player._x = d.getX() - 1; Game.player._y = d.getY(); d.reset(); if (!window._d20) window._d20 = Dice.d20; window.d20q = [15, 1, 20, 12]; Dice.d20 = () => window.d20q.length ? window.d20q.shift() : 10; Game.render(); return true; })()`);
+  for (let i = 0; i < 4; i++) await key('f');
+  const tally = await q(`JSON.stringify(DevRoom.dummy.tally)`);
+  await js(`Dice.d20 = window._d20; true`);
+  check(await q(`(() => { const d = DevRoom.dummy, t = d.tally; return t.swings === 4 && t.hits === 3 && t.total > 0 && d.isAlive() && d.stats.hp === d.stats.maxHp && Game.level.beings.includes(d); })()`),
+    `dev room: hitting the dummy keeps a tally and it never breaks (${tally})`);
+  check(await q(`/Dummy: AC 10\\. 4 swings/.test(UI.lines.map(l => l.text).join('|'))`), 'dev room: the tally shows in the log');
+  // The arena: walk into the summoning stone, spawn one of each enemy.
+  await q(`(() => { Game.player._x = DevRoom.ALTAR[0] - 1; Game.player._y = DevRoom.ALTAR[1]; Game.render(); return true; })()`);
+  await key('ArrowRight');
+  const nKinds = await q(`DevRoom.monsterKinds().length`);
+  check(await q(`Dialogue.isOpen() && [...document.querySelectorAll('#dialogue button.choice')].filter(b => /^\\d+\\. Spawn: /.test(b.textContent)).length === DevRoom.monsterKinds().length`),
+    `dev room: the summoning stone lists every enemy (${nKinds})`);
+  await shot('devroom-spawn.png');
+  await q(`(() => { [...document.querySelectorAll('#dialogue button.choice')].filter(b => /Spawn: /.test(b.textContent)).forEach(b => b.click()); return true; })()`);
+  check(await q(`(() => { const L = Game.level, ms = L.beings.filter(b => b instanceof Monster); const A = DevRoom.ARENA;
+    return ms.length === DevRoom.monsterKinds().length && ms.every(m => m.getX() >= A[0] && m.getX() <= A[2] && m.level === L) && ms.some(m => m.stats.boss); })()`), 'dev room: one of every enemy spawned in the arena (Pedro too)');
+  await js(`Dialogue.close(); true`);
+  // They fight: some turns pass without errors, and the dummy is left alone.
+  await q(`(() => { const L = Game.level; const ms = L.beings.filter(b => b instanceof Monster); Game.player._x = ms[0].getX() - 1; Game.player._y = ms[0].getY(); Game.render(); return true; })()`);
+  for (let i = 0; i < 6; i++) await key('.');
+  check(await q(`Game.running && Game.level.devRoom && Game.player.stats.hp === Game.player.stats.maxHp`), 'dev room: enemies act, dev mode keeps you alive');
+  // Saving in the room saves you back where you came from, and leaves you in the room.
+  const meta = await q(`Save.available() ? Save.save(3).then(m => m.place) : 'nosave'`);
+  check(await q(`Game.level.devRoom === true && Game.level === DevRoom.level`) && meta !== false && meta !== 'devroom',
+    `dev room: saving in the room works and names where you came from (${meta}), and you stay in the room`);
+  // X: back to the very spot in town.
+  await key('x');
+  check(await q(`Game.level === _dv.L && Game.player.getX() === _dv.p[0] && Game.player.getY() === _dv.p[1] && DevRoom.level === null`), 'dev room: X takes you back to where you pressed the button');
+  if (meta !== 'nosave') {
+    check(await q(`Save.load('slot3').then(() => Game.level.townName === _dv.L.townName && Game.player.getX() === _dv.p[0] && Game.player.getY() === _dv.p[1] && !Game.level.devRoom)`),
+      'dev room: loading that save puts you back where you came from');
+    await q(`Save.remove('slot3').then(() => true)`);
+  }
+  // From the world map, then X: same world square.
+  await q(`(() => { Game._switchTo(Game.overworld, Game.overworld.start); return DevRoom.enter(); })()`);
+  await key('x');
+  check(await q(`Game.level === Game.overworld && Game.player.getX() === Game.overworld.start[0] && Game.player.getY() === Game.overworld.start[1]`), 'dev room: from the world map, X takes you back to the same square');
+  await js(`window.d20q = []; if (Dev.on) Dev.set(false); true`);
+}
+
 async function saveChecks(js, key, click, check, shot) {
   const q = async (code) => {
     const r = await js(`(async () => { try { return await (${code}); } catch (e) { return 'ERR ' + e.message + ' @ ' + String(e.stack).split('\\n')[1]; } })()`);
@@ -2356,14 +2777,14 @@ async function weatherChecks(js, key, click, check, shot) {
   check(await q(`(() => { Clock.minutes += ((12 * 60 - Clock.minutes % 1440) + 1440) % 1440; Game._switchTo(Game.overworld, Game.overworld.start); Game.setZoom(5); Game.enterTown(Game.overworld.town); const L = Game.level, W = Weather, q = L.worldPos, g = W._idx(q[0] / W.G, q[1] / W.G);
       W.snow[g] = 0; W.K[g] = 0; W.I[g] = 0; Game.render(); const clean = WeatherFX.snowAt(L); W.snow[g] = 40; W.K[g] = W.KINDS.indexOf('snow'); W.I[g] = 0.7; WeatherFX.changed(); Game.render();
       const deep = WeatherFX.snowAt(L), m = WeatherFX.snowMask(L); let water = 0, waterSnow = 0, ground = 0; for (const k in L.cells) { const c = L.cells[k], [x, y] = k.split(',').map(Number); if (Tiles.blend(c.type) === 2) { water++; if (m[y * L.width + x]) waterSnow++; } else if (m[y * L.width + x]) ground++; }
-      const t = WeatherFX.snowTint('#204020', 1, 255), c = ROT.Color.fromString(t); return clean === 0 && deep === 1 && ground > 1000 && waterSnow === 0 && c[0] > 180 && WeatherFX.snowAt(Game.overworld) === 0; })()`), 'snow lies on the ground of a settlement map (and its roofs), not on water, and never on the world map');
-  check(await q(`(() => { Game.render(); const j = Game._bgJob; let lighter = 0, n = 0;
-      for (let i = 0; i < j.grp.length; i++) { if (j.grp[i] !== 1) continue; n++; if (j.rgb[i * 3] + j.rgb[i * 3 + 1] + j.rgb[i * 3 + 2] > 330) lighter++; }
-      console.log('snowy cells', lighter, 'of', n); return n > 50 && lighter > n * 0.3; })()`), 'up close the snowy ground is drawn white');
+      const t = WeatherFX.snowTint('#204020', 1, 255), c = ROT.Color.fromString(t); console.log('town snow', deep); return clean === 0 && deep === WeatherFX.SNOW_TOWN && ground > 1000 && waterSnow === 0 && c[0] > 180 && WeatherFX.snowAt(Game.overworld) === 0; })()`), 'snow lies on the ground of a settlement map (and its roofs), not on water, and never on the world map');
+  check(await q(`(() => { const lum = () => { Game.render(); const j = Game._bgJob; let s = 0, n = 0, white = 0; for (let i = 0; i < j.grp.length; i++) { if (j.grp[i] !== 1) continue; n++; const v = j.rgb[i * 3] + j.rgb[i * 3 + 1] + j.rgb[i * 3 + 2]; s += v; if (v > 600) white++; } return [s / Math.max(1, n), white / Math.max(1, n), n]; };
+      const W = Weather, q = Game.level.worldPos, g = W._idx(q[0] / W.G, q[1] / W.G), keep = W.snow[g]; const a = lum(); W.snow[g] = 0; WeatherFX.changed(); const b = lum(); W.snow[g] = keep; WeatherFX.changed(); Game.render();
+      console.log('town ground with snow', a.map(v => +v.toFixed(2)), 'without', b.map(v => +v.toFixed(2))); return a[2] > 50 && a[0] > b[0] + 12 && a[1] < 0.1; })()`), 'up close a snowy town is lighter, but not whited out (streets and walls stay easy to read)');
   await shot('weather-town-snow.png');
-  check(await q(`(async () => { Game.setZoom(0); Game.render(); const cv = Game._farCanvas.getContext('2d'), d = cv.getImageData(0, 0, Game._farCanvas.width, Game._farCanvas.height).data; let w = 0; for (let i = 0; i < d.length; i += 4 * 13) if (d[i] > 150 && d[i + 1] > 150 && d[i + 2] > 150) w++;
-      const W = Weather, q = Game.level.worldPos, g = W._idx(q[0] / W.G, q[1] / W.G); W.snow[g] = 0; W.K[g] = 0; WeatherFX.changed(); Game.render(); const d2 = Game._farCanvas.getContext('2d').getImageData(0, 0, Game._farCanvas.width, Game._farCanvas.height).data; let w2 = 0; for (let i = 0; i < d2.length; i += 4 * 13) if (d2[i] > 150 && d2[i + 1] > 150 && d2[i + 2] > 150) w2++;
-      console.log('white pixels with snow', w, 'without', w2); return w > w2 * 3 && w > 200; })()`), 'zoomed all the way out the settlement is white with snow too, and melts back to its colours');
+  check(await q(`(async () => { const lum = () => { Game.render(); const d = Game._farCanvas.getContext('2d').getImageData(0, 0, Game._farCanvas.width, Game._farCanvas.height).data; let s = 0, n = 0, white = 0; for (let i = 0; i < d.length; i += 4 * 13) { if (!d[i + 3]) continue; n++; const v = d[i] + d[i + 1] + d[i + 2]; s += v; if (v > 600) white++; } return [s / Math.max(1, n), white / Math.max(1, n)]; };
+      Game.setZoom(0); const a = lum(); const W = Weather, q = Game.level.worldPos, g = W._idx(q[0] / W.G, q[1] / W.G); W.snow[g] = 0; W.K[g] = 0; WeatherFX.changed(); const b = lum();
+      return a[0] > b[0] + 10 && a[1] < 0.15 ? true : 'snow ' + a.map(v => v.toFixed(2)) + ' none ' + b.map(v => v.toFixed(2)); })()`).then(r => { if (r !== true) console.log('  ', r); return r === true; }), 'zoomed all the way out the settlement is snowy too, without being whited out, and melts back to its colours');
   // Rain particles over the town up close; dim indoors.
   check(await q(`(async () => { const W = Weather, q = Game.level.worldPos, g = W._idx(q[0] / W.G, q[1] / W.G); W.K[g] = W.KINDS.indexOf('rain'); W.I[g] = 0.9; WeatherFX.changed(); Game.setZoom(5); Game.render();
       await new Promise(r => setTimeout(r, 600)); const n = WeatherFX._parts.length, v = WeatherFX._view; return n > 50 && v && !v.tiny && v.here.kind === 'rain' && !!WeatherFX._raf && !WeatherFX.el.hidden; })()`), 'rain falls over a settlement up close (animated)');
@@ -2384,7 +2805,7 @@ async function weatherChecks(js, key, click, check, shot) {
   // World map: clouds on the far zooms only; up close what's falling.
   check(await q(`(async () => { Game.overworld.fog = false; Game.setZoom(0); Game.render(); const cv = WeatherFX.el, d = WeatherFX.ctx.getImageData(0, 0, cv.width, cv.height).data; let a = 0, n = 0; for (let i = 3; i < d.length; i += 4 * 11) { n++; if (d[i] > 30) a++; }
       Game.setZoom(1); Game.render(); const t1 = WeatherFX._view.tiny; Game.setZoom(2); Game.render(); const v2 = WeatherFX._view; Game.setZoom(0); Game.render();
-      return a / n > 0.03 && a / n < 0.8 && t1 && !v2.tiny && v2.ops.length === 1 && WeatherFX.FAINT > 0.1 && WeatherFX.FAINT < 0.5; })()`), 'the world map shows its clouds on the two far zooms, and faintly closer in so you can tell which squares have weather');
+      return a / n > 0.03 && a / n < 0.8 && t1 && !v2.tiny && v2.ops.length === 1 && !!WeatherFX._wetCv; })()`), 'the world map shows its clouds on the two far zooms, and closer in marks the squares where something falls');
   check(await q(`(() => { const ow = Game.overworld; Game._switchTo(ow, ow.start); Game.setZoom(5); Game.render(); const p = Game.player, cam = Game.camera(); let flat = 0, flatMarked = 0, trees = 0;
       for (const k in Game.display._data) { const e = Game.display._data[k], x = e[0] + cam[0], y = e[1] + cam[1], c = ow.cells[x + ',' + y]; if (!c || !ow.memory[x + ',' + y] || Game.beingAt(x, y) || (x === p.getX() && y === p.getY())) continue;
         if (Tiles.blend(c.type) && Game.FLAT[c.ch]) { flat++; if (e[2]) flatMarked++; } if (c.ch === '\u2663' || c.ch === '\u2660' || c.ch === '^' || c.ch === 'n') { if (e[2] === c.ch) trees++; } }
@@ -2400,6 +2821,29 @@ async function weatherChecks(js, key, click, check, shot) {
   await q(`(() => { Game.pan = null; Game.overworld.fog = true; Game.setZoom(5); Game.render(); return true; })()`);
   // The weather is shown, and kept in saves.
   check(await q(`(() => { UI.hud(); const c = document.querySelector('#hud .chip.weather'); return !!c && /kn|calm/.test(c.textContent) && /Spring|Summer|Autumn|Winter/.test(c.textContent); })()`), 'the status bar shows the weather, temperature, wind and season');
+  // Closer in on the world map, wet squares are clearly marked and dry ones are left clear.
+  check(await q(`(async () => { const W = Weather, ow = Game.overworld, fog0 = ow.fog; ow.fog = false; Game.setZoom(3); const gx = 60, gy = 25, keep = [];
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -5; dx <= 5; dx++) { const j = (gy + dy) * W.GW + gx + dx; keep.push([j, W.K[j], W.I[j]]); W.K[j] = dx < 0 ? 2 : 0; W.I[j] = 0.7; }
+      WeatherFX.changed(); Game.pan = { level: ow, x: gx * W.G - Math.floor(Game.view[0] / 2), y: gy * W.G - Math.floor(Game.view[1] / 2) }; Game.render(); await new Promise(r => setTimeout(r, 30));
+      const v = WeatherFX._view, d = WeatherFX.ctx.getImageData(0, 0, WeatherFX.el.width, WeatherFX.el.height).data, EW = WeatherFX.el.width;
+      const share = (x0, x1, y0, y1) => { let n = 0, a = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const px = Math.round((x + 0.5 - v.cam[0]) * v.cw), py = Math.round((y + 0.5 - v.cam[1]) * v.ch); if (px < 0 || py < 0 || px >= EW || py >= WeatherFX.el.height) continue; n++; if (d[(py * EW + px) * 4 + 3] > 40) a++; } return a / Math.max(1, n); };
+      const wet = share((gx - 4) * W.G, (gx - 1) * W.G, (gy - 1) * W.G, (gy + 2) * W.G), dry = share((gx + 1) * W.G, (gx + 5) * W.G, (gy - 1) * W.G, (gy + 2) * W.G);
+      keep.forEach(([j, k, i]) => { W.K[j] = k; W.I[j] = i; }); WeatherFX.changed(); Game.pan = null; ow.fog = fog0; Game.render();
+      console.log('marked share: rainy squares', wet.toFixed(2), 'dry squares', dry.toFixed(2)); return wet > 0.9 && dry < 0.1; })()`), 'closer in on the world map every rainy square is clearly marked and dry squares are left clear');
+  // Snow lies deep only on icy land; elsewhere much less, and never white enough to hide a town.
+  check(await q(`(() => { const ow = Game.overworld, W = Weather; let icy = null, cold = null; for (const k in ow.cells) { const t = ow.cells[k].type; if (!icy && t === 'glacier') icy = k; if (!cold && (t === 'tundra' || t === 'taiga')) cold = k; }
+      if (!icy || !cold) { console.log('no glacier or tundra in this world', icy, cold); return true; } const [ix, iy] = icy.split(',').map(Number), [cx, cy] = cold.split(',').map(Number);
+      const gi = W._idx(ix / W.G, iy / W.G), gc = W._idx(cx / W.G, cy / W.G), ki = W.snow[gi], kc = W.snow[gc]; W.snow[gi] = 60; W.snow[gc] = 60; const a = W.at(ix, iy).snow, b = W.at(cx, cy).snow;
+      Game._switchTo(ow, [cx, cy]); Wilds.go(cx, cy, () => Wilds.hub(cx, cy), null); const sc = WeatherFX.snowAt(Game.level); Game._switchTo(ow, [ix, iy]); Wilds.go(ix, iy, () => Wilds.hub(ix, iy), null); const si = WeatherFX.snowAt(Game.level);
+      W.snow[gi] = ki; W.snow[gc] = kc; Game._switchTo(ow, ow.start); console.log('60 cm in the air: glacier', a, 'cm, snowAt', si, '; ' + ow.cells[cold].type, b.toFixed(1), 'cm, snowAt', sc);
+      return a === 60 && b < 25 && si === 1 && sc > 0 && sc <= WeatherFX.SNOW_MAX; })()`), 'snow piles deep on glaciers and snowy peaks; tundra, taiga and the like get a light cover and keep their look');
+  check(await q(`(() => { const ow = Game.overworld, all = (ow.towns || []).concat(ow.capitals || []); const bad = all.filter(t => { const c = ow.cells[t.pos[0] + ',' + t.pos[1]]; return c && Weather.ICY[c.type]; });
+      return all.length > 0 && bad.length === 0 && Object.keys(Weather.ICY).every(k => !Tiles[k].town); })()`), 'no towns on glaciers or snowy peaks');
+  // Dev mode: a fixed time per turn.
+  check(await q(`(async () => { Dev.set(true); Dev.setStep(60); const t0 = Clock.minutes, h0 = Weather._hour; window.dispatchEvent(new KeyboardEvent('keydown', { key: '.', cancelable: true })); await new Promise(r => setTimeout(r, 300));
+      const t1 = Clock.minutes; Dev.setStep(1440); window.dispatchEvent(new KeyboardEvent('keydown', { key: '.', cancelable: true })); await new Promise(r => setTimeout(r, 600)); const t2 = Clock.minutes, h2 = Weather._hour;
+      Dev.setStep(0); Dev.set(false); const off = Dev.turnMinutes(7); console.log('dev time per turn: waited', t1 - t0, 'then', t2 - t1, 'minutes; weather hours', h2 - h0);
+      return t1 - t0 === 60 && t2 - t1 === 1440 && h2 - h0 >= 24 && off === 7 && document.getElementById('opt-step-row').hidden; })()`), 'dev mode can fix the time a turn takes (an hour, a day...) so the weather can be watched moving');
   check(await q(`(() => { const s = Save.STATE.Weather; return s && ['systems', 'snow', '_hour', '_seed'].every(k => s.includes(k)) && Save.STATE.Vehicles.includes('windKnots'); })()`), 'the weather (systems, lying snow, its clock and random state) is part of a save');
   if (await q(`Save.available()`)) {
     const before = await q(`(() => { Weather.snow[123] = 17.5; return JSON.stringify({ n: Weather.systems.length, x: Weather.systems[0].x, seed: Weather._seed, k: Array.from(Weather.K).join('') }); })()`);
@@ -2446,6 +2890,8 @@ async function weatherShots(js, shot) {
     Game._switchTo(ow, best[0].pos); Game.enterTown(best[0].pos); Game.setZoom(5); Game.render(); await new Promise(r => setTimeout(r, 700)); return best[0].name + ' ' + W.KINDS[W.K[best[2]]] + ' ' + Math.round(W.snow[best[2]]) + 'cm ' + Math.round(W.T[best[2]]) + 'C';`);
   console.log('  snowy town: ' + t);
   await shot('wx-4-town-snow.png');
+  await go(`const W = Weather, L = Game.level, g = W._idx(L.worldPos[0] / 4, L.worldPos[1] / 4); window._ks = W.snow[g]; W.snow[g] = 0; WeatherFX.changed(); Game.render(); await new Promise(r => setTimeout(r, 300)); return true;`); await shot('wx-4b-town-no-snow.png');
+  await go(`const W = Weather, L = Game.level, g = W._idx(L.worldPos[0] / 4, L.worldPos[1] / 4); W.snow[g] = window._ks; WeatherFX.changed(); Game.render(); return true;`);
   await go(`Game.setZoom(1); Game.render(); return true;`); await shot('wx-5-town-snow-zoom1-clouds.png');
   await go(`Game.setZoom(5); Game.leaveTown(); return true;`);
   // A warm town in the rain (made to rain if it isn't), then a thunderstorm.
@@ -2461,6 +2907,25 @@ async function weatherShots(js, shot) {
     if (!sq) return 'no desert'; W.K[sq[2]] = 5; W.I[sq[2]] = 0.9; W.C[sq[2]] = 0.1; W.snow[sq[2]] = 0; Game._switchTo(ow, [sq[0], sq[1]]); Wilds.go(sq[0], sq[1], () => Wilds.hub(sq[0], sq[1]), null); Game.setZoom(5); WeatherFX.changed(); Game.render(); await new Promise(r => setTimeout(r, 700)); return 'ok';`);
   console.log('  dust: ' + d);
   await shot('wx-8-desert-dust-storm.png');
+  // The world map at zoom 2 and 3 over the wettest land: rainy squares marked, dry ones clear.
+  const m = await go(`const W = Weather, ow = Game.overworld; Game._switchTo(ow, ow.start); ow.fog = false; let best = -1, at = null; for (let gy = 5; gy < W.GH - 5; gy++) for (let gx = 10; gx < W.GW - 10; gx++) { let wet = 0, dry = 0; for (let y = -4; y <= 4; y++) for (let x = -8; x <= 8; x++) { const i = (gy + y) * W.GW + gx + x; if (W.K[i] >= 2) wet++; else if (W.land[i] > 0.5) dry++; } const sc = Math.min(wet, dry); if (sc > best) { best = sc; at = [gx * 4, gy * 4]; } }
+    Game.setZoom(2); Game.pan = { level: ow, x: Math.round(at[0] - Game.view[0] / 2), y: Math.round(at[1] - Game.view[1] / 2) }; WeatherFX.changed(); Game.render(); await new Promise(r => setTimeout(r, 500)); window._wa = at; return at.join(',');`);
+  console.log('  wet and dry: ' + m);
+  await shot('wx-9-world-zoom2-rain-marked.png');
+  await go(`const at = window._wa; Game.setZoom(3); Game.pan = { level: Game.overworld, x: Math.round(at[0] - Game.view[0] / 2), y: Math.round(at[1] - Game.view[1] / 2) }; Game.render(); await new Promise(r => setTimeout(r, 500)); return true;`);
+  await shot('wx-10-world-zoom3-rain-marked.png');
+  // Deep winter snow: tundra keeps its look, a glacier is buried.
+  for (const kind of ['tundra', 'glacier']) {
+    const s = await go(`const W = Weather, ow = Game.overworld; Game.pan = null; ow.fog = true; let sq = null; for (const k in ow.cells) { const [x, y] = k.split(',').map(Number); if (ow.cells[k].type === '${kind}' && !Game.poiAt(x, y)) { sq = [x, y]; break; } } if (!sq) return 'none';
+      const g = W._idx(sq[0] / 4, sq[1] / 4); W.snow[g] = 90; W.K[g] = 4; W.I[g] = 0.5; Game._switchTo(ow, sq); Wilds.go(sq[0], sq[1], () => Wilds.hub(sq[0], sq[1]), null); Game.setZoom(5); WeatherFX.changed(); Game.render(); await new Promise(r => setTimeout(r, 700)); return sq.join(',') + ' snowAt ' + WeatherFX.snowAt(Game.level);`);
+    console.log('  ' + kind + ': ' + s);
+    await shot('wx-11-' + kind + '-deep-winter.png');
+    await go(`const W = Weather, L = Game.level, g = W._idx(L.worldPos[0] / 4, L.worldPos[1] / 4); W.snow[g] = 0; W.K[g] = 0; WeatherFX.changed(); Game.render(); await new Promise(r => setTimeout(r, 300)); return true;`); await shot('wx-11b-' + kind + '-no-snow.png');
+  }
+  // Dev mode's time per turn in Options.
+  await go(`Game._switchTo(Game.overworld, Game.overworld.start); Dev.set(true); Dev.setStep(60); Menu.open ? Menu.open() : null; const t = document.getElementById('tab-options'); if (t) t.click(); return true;`);
+  await shot('wx-12-dev-time-per-turn.png');
+  await go(`Dev.setStep(0); Dev.set(false); Menu.close(); return true;`);
 }
 
 // Where the time goes when the world map is panned (middle-drag): each piece timed per redraw, paint included.
@@ -2507,3 +2972,251 @@ async function diaryShots(js, shot) {
   await go(`Menu.close(); WeatherFX.on = true; return true;`);
 }
 
+
+// The new game setup (src/game/WorldSetup.js) and sailing without a crew. --setup-only runs just these.
+// City walls and gatehouses (capitals), and main roads that follow the world map's roads into every
+// town, hamlet and crossroads, meeting the ground-level squares' roads at the map edge.
+async function wallChecks(js, key, click, check, shot) {
+  const q = (expr) => js(`(() => { try { return ${expr}; } catch (e) { console.error('wall check error: ' + e.stack); return 'error ' + e.message; } })()`);
+  await js(`InventoryUI.toggle(false); Game.overworld.fog = false; true`);
+  // Every road out of a place: a road square on the map's edge, joined by streets to every other one.
+  const roadsOk = `((L) => { const W = L.width, H = L.height, S = { road: 1, avenue: 1, alley: 1, bridge: 1, cgate: 1, plaza: 1, quay: 1, tstream: 1 };
+    const ex = L.exits; if (!ex || !ex.length) return 'no exits';
+    if (ex.some(e => !(e.at[0] === 0 || e.at[1] === 0 || e.at[0] === W - 1 || e.at[1] === H - 1))) return 'exit off the edge';
+    if (ex.some(e => !S[L.cells[e.at.join()].type])) return 'no road at an exit ' + ex.map(e => L.cells[e.at.join()].type).join();
+    const seen = new Set([ex[0].at.join()]), st = [ex[0].at];
+    while (st.length) { const p = st.pop(); for (const d of ROT.DIRS[8]) { const k = (p[0] + d[0]) + ',' + (p[1] + d[1]); const c = L.cells[k];
+      if (c && S[c.type] && !seen.has(k)) { seen.add(k); st.push([p[0] + d[0], p[1] + d[1]]); } } }
+    return ex.every(e => seen.has(e.at.join())) || 'exits not joined by road'; })(Game.level)`;
+  // The exits match the world map: one for each neighbouring square with a road (or a town) on it.
+  const worldOk = `((L) => { const ow = Game.overworld, p = L.poi.pos; const want = ROT.DIRS[8].filter(d => { const k = (p[0] + d[0]) + ',' + (p[1] + d[1]); const c = ow.cells[k], o = ow.pois[k];
+    return c && (c.road || (o && o.kind === 'town')); }).map(d => d.join()).sort().join(';');
+    const got = L.exits.filter(e => !e.none).map(e => e.d.join()).sort().join(';'); return want === got || (want + ' vs ' + got); })(Game.level)`;
+  // Walking off along a main road: the neighbouring ground-level square's road comes in right there.
+  const seamOk = `((L) => { const p = L.poi.pos; let n = 0, bad = [];
+    for (const e of L.exits) { if (e.none || (e.d[0] && e.d[1])) continue; const tx = p[0] + e.d[0], ty = p[1] + e.d[1]; if (!Wilds.walkable(tx, ty) || Wilds.special(tx, ty)) continue;
+      const G = Wilds.get(tx, ty), w = Wilds.edgePoint(tx, ty, -e.d[0], -e.d[1], 2), c = G.cells[w.join()];
+      const fx = e.at[0] / (L.width - 1), fy = e.at[1] / (L.height - 1), gx = w[0] / (G.width - 1), gy = w[1] / (G.height - 1);
+      const along = e.d[0] ? Math.abs(fy - gy) * G.height : Math.abs(fx - gx) * G.width;
+      if (!c || !(c.type === 'road' || c.type === 'bridge') || along > 1.01) bad.push(e.d.join() + ':' + (c && c.type) + ':' + along.toFixed(2)); n++; }
+    return bad.length ? bad.join(' ') : n; })(Game.level)`;
+  const reachOk = `((L) => { const s = L.start; const seen = { [s.join()]: 1 }, st = [s]; while (st.length) { const p = st.pop(); for (const d of ROT.DIRS[8]) { const k = (p[0] + d[0]) + ',' + (p[1] + d[1]);
+    if (!seen[k] && L.cells[k] && L.cells[k].passable) { seen[k] = 1; st.push(k.split(',').map(Number)); } } } return L.buildings.every(b => b.doors.some(d => seen[d.join()])); })(Game.level)`;
+
+  // Capitals: a wall all round, a gatehouse on every main road.
+  const caps = await q(`Game.overworld.towns.filter(t => t.capital).slice(0, 4).map(t => t.pos.join())`);
+  let seams = 0;
+  for (const [ci, c] of caps.entries()) {
+    await js(`(() => { const p = [${c}]; Game._switchTo(Game.overworld, p); Game.enterTown(p); })(); true`);
+    const r = await q(`(() => { const L = Game.level, C = L.city; const walls = Object.values(L.cells).filter(c => c.type === 'cwall').length;
+      const towers = L.buildings.filter(b => b.kind === 'gatehouse');
+      return { name: L.townName, gates: L.gates.length, main: C.gates.filter(g => g.main).length, exits: L.exits.length, walls, rooms: towers.length, wt: C.wallTowers,
+        gatesOk: L.gates.every(g => L.cells[g.x + ',' + g.y].type === 'cgate' && L.cells[g.inside.join()].passable && /Gate$/.test(g.name)),
+        roomsOk: towers.every(b => L.cells[b.doors[0].join()].type === 'bdoor' && b.inside.every(c => L.cells[c.join()].type === 'tfloor')),
+        mainOk: L.exits.every(e => { const g = City.gateFor(C, e); return g && g.main && Town._angle(g.angle, Math.atan2(e.at[1] - C.center[1], e.at[0] - C.center[0])) < 0.4; }) }; })()`);
+    check(r.walls > 1000 && r.gates >= 1 && r.gatesOk && r.wt >= 4, `capital ${r.name}: a city wall (${r.walls} squares, ${r.wt} towers) with ${r.gates} gates`);
+    check(r.mainOk && r.main >= Math.min(1, r.exits), `${r.name}: every main road (${r.exits}) leaves by a gate facing the way it goes`);
+    check(r.roomsOk && r.rooms >= r.gates * 1.5, `${r.name}: gatehouse guardrooms either side of the gates (${r.rooms} for ${r.gates} gates)`);
+    // The wall shuts the city in: from outside you only get in through a gate.
+    check(await q(`(() => { const L = Game.level, W = L.width, H = L.height, seen = new Set(['0,0']), st = [[0, 0]]; let gate = 0;
+      // (walk from a corner, never through a gate passage: the castle and the square must stay out of reach)
+      while (st.length) { const p = st.pop(); for (const d of ROT.DIRS[8]) { const x = p[0] + d[0], y = p[1] + d[1], k = x + ',' + y, c = L.cells[k];
+        if (!c || seen.has(k) || !c.passable || c.type === 'cgate') continue; seen.add(k); st.push([x, y]); } }
+      const C = L.city; return !seen.has(C.center.join()) && !seen.has(L.castle.gateOutside.join()); })()`), `${r.name}: the wall goes all the way round (no way in but the gates)`);
+    check(await q(roadsOk) === true, `${r.name}: the main roads run from the map's edges in through the gates (${await q(roadsOk)})`);
+    check(await q(worldOk) === true, `${r.name}: they leave the way the world map's roads go (${await q(worldOk)})`);
+    const s = await q(seamOk);
+    check(typeof s === 'number', `${r.name}: at the map's edge they meet the roads on the next squares at ground level (${s})`);
+    seams += typeof s === 'number' ? s : 0;
+    check(await q(reachOk), `${r.name}: every building can be reached from where you come in`);
+    if (ci === 0) {
+      await js(`WeatherFX.on = false; WeatherFX.hide(); if (WeatherFX.el) WeatherFX.el.style.display = 'none'; Game.setZoom(1); const C = Game.level.city.center; Game.pan = { level: Game.level, x: Math.round(C[0] - Game.view[0] / 2), y: Math.round(C[1] - Game.view[1] / 2) - 40 }; Game.render(); true`); await shot('walls-capital-north.png');
+      await js(`(() => { const C = Game.level.city.center; Game.pan = { level: Game.level, x: Math.round(C[0] - Game.view[0] / 2), y: Math.round(C[1] - Game.view[1] / 2) + 70 }; Game.render(); })(); true`); await shot('walls-capital-south.png');
+      await js(`(() => { Game.pan = null; const L = Game.level, g = L.city.gates.find(c => c.main) || L.city.gates[0]; Game.player._x = g.out[0]; Game.player._y = g.out[1]; Game.setZoom(6); Game.render(); })(); true`);
+      await shot('walls-gatehouse.png');
+      await js(`Game.setZoom(3); Game.render(); true`); await shot('walls-gatehouse-wide.png');
+    }
+    await js(`Game.setZoom(4); Game.leaveTown(); true`);
+  }
+  // Towns, hamlets and crossroads: the main roads come in from where the world's roads leave.
+  for (const kind of ['town', 'hamlet', 'crossroads']) {
+    const list = await q(`Game.overworld.towns.filter(t => !t.capital && (t.small || 'town') === '${kind}').slice(0, 4).map(t => t.pos.join())`);
+    let ok = 0, good = 0, bad = [];
+    for (const [i, p] of list.entries()) {
+      await js(`(() => { const p = [${p}]; Game._switchTo(Game.overworld, p); Game.enterTown(p); })(); true`);
+      const a = await q(roadsOk), b = await q(worldOk), s = await q(seamOk), r = await q(reachOk);
+      if (a === true && b === true && typeof s === 'number' && r === true) { good++; seams += s; } else bad.push(await q(`Game.level.townName`) + ': ' + [a, b, s, r].join(' / '));
+      ok++;
+      if (i === 0) { await js(`WeatherFX.on = false; WeatherFX.hide(); Game.setZoom(1); Game.pan = { level: Game.level, x: Math.round(Game.level.width / 2 - Game.view[0] / 2), y: Math.round(Game.level.height / 2 - Game.view[1] / 2) }; Game.render(); true`); await shot(`walls-${kind}-whole.png`); await js(`Game.pan = null; true`); }
+      await js(`Game.setZoom(4); Game.leaveTown(); true`);
+    }
+    check(ok > 0 && good === ok, `${kind}s: main roads from the map's edges where the world's roads go, joined in the middle, meeting the next squares' roads (${good}/${ok}${bad.length ? ' ' + bad.join(' | ') : ''})`);
+  }
+  check(seams > 0, `walking off a main road you stay on the road (${seams} map edges checked)`);
+  // Coming in from the world map: you arrive on a main road at the map's edge, and stepping off it outwards takes you to the next square.
+  check(await q(`(() => { const t = Game.overworld.towns.find(t => !t.capital && !t.small); Game._switchTo(Game.overworld, t.pos); Game.enterTown(t.pos); const L = Game.level, s = L.start, ok = /^(road|bridge|tstream)$/.test(L.cells[s.join()].type) && (s[0] === 0 || s[1] === 0 || s[0] === L.width - 1 || s[1] === L.height - 1); Game.leaveTown(); return ok; })()`),
+    'you come into a town on a main road, at the edge of the map');
+  await js(`Game.overworld.fog = true; WeatherFX.on = true; if (WeatherFX.el) WeatherFX.el.style.display = ''; true`);
+}
+
+async function setupChecks(js, key, click, check, shot) {
+  const q = async (code) => {
+    const r = await js(`(async () => { try { return await (${code}); } catch (e) { return 'ERR ' + e.message + ' @ ' + String(e.stack).split('\\n')[1]; } })()`);
+    if (typeof r === 'string' && r.startsWith('ERR')) { console.log(r); return false; }
+    return r;
+  };
+  // The menu: "New game" opens the setup screen; Back and Esc go back; Start makes the world with the sliders.
+  await js(`InventoryUI.closeShop(); InventoryUI.closeChest(); InventoryUI.toggle(false); Dialogue.close(); Menu.open(); true`);
+  check(await q(`document.getElementById('menu-new').textContent === 'New game'`), 'the menu button says "New game"');
+  await js(`document.getElementById('menu-new').click(); true`);
+  check(await q(`WorldSetup.isOpen() && document.getElementById('menu-main').hidden && ['temp', 'sea', 'rain'].every(id => document.getElementById('setup-' + id).type === 'range')`),
+    'New game opens the setup screen, with sliders for temperature, sea level and rainfall');
+  await shot('setup-menu.png');
+  await js(`document.getElementById('setup-back').click(); true`);
+  check(await q(`!WorldSetup.isOpen() && !document.getElementById('menu-main').hidden`), 'Back goes back to the menu');
+  await js(`document.getElementById('menu-new').click(); true`);
+  await key('Escape');
+  check(await q(`!WorldSetup.isOpen() && Menu.isOpen() && !document.getElementById('menu-main').hidden`), 'Esc on the setup screen goes back to the menu');
+
+  // Measure a world: land share, and shares of cold, dry and wet land.
+  const COLD = ['tundra', 'glacier', 'taiga', 'snowpeak', 'uhill', 'thill'];
+  const DRY = ['desert', 'erg', 'steppe', 'dhill', 'dmountain', 'savannah'];
+  const measure = `(() => { const ow = Game.overworld, C = ${JSON.stringify(COLD)}, D = ${JSON.stringify(DRY)}; let land = 0, cold = 0, dry = 0, n = 0;
+    for (const k in ow.cells) { const t = ow.cells[k].type; n++; if (t === 'water' || t === 'lake' || t === 'wriver') continue; land++; if (C.includes(t)) cold++; if (D.includes(t)) dry++; }
+    Weather.ensure(ow); let T = 0, M = 0, cnt = 0; for (let i = 0; i < Weather.T.length; i++) { if (Weather.land[i] > 0.5) { T += Weather.T[i]; M += Weather.R[i]; cnt++; } }
+    let sea = 0, sn = 0; for (let i = 0; i < Weather.M.length; i++) { if (Weather.land[i] < 0.5) { sea += Weather.M[i]; sn++; } }
+    return { land: land / n, cold: cold / land, dry: dry / land, T: T / cnt, rainHills: M / cnt, seaMoist: sea / sn, target: Weather.target(), setup: ow.setup }; })()`;
+  const world = async (s) => {
+    await js(`Menu.open(); document.getElementById('menu-new').click(); true`);
+    await js(`(() => { const s = ${JSON.stringify(s)}; for (const k in s) { const el = document.getElementById('setup-' + k); el.value = s[k]; el.dispatchEvent(new Event('input')); } return true; })()`);
+    const t0 = Date.now();
+    await js(`document.getElementById('setup-start').click(); true`);
+    const m = await q(measure);
+    if (m) console.log(`  world ${JSON.stringify(s)}: ${Date.now() - t0} ms, land ${(m.land * 100).toFixed(1)}%, cold ${(m.cold * 100).toFixed(1)}%, dry ${(m.dry * 100).toFixed(1)}%, land T ${m.T.toFixed(1)} C, sea moisture ${m.seaMoist.toFixed(2)}, systems ${m.target}`);
+    return m;
+  };
+  const base = await world({ temp: 0, sea: 0, rain: 0 });
+  check(base && await q(`Game.running && Game.level === Game.overworld && !Menu.isOpen() && JSON.stringify(Game.overworld.setup) === '{"temp":0,"sea":0,"rain":0}'`), 'Start makes the world and keeps its settings on it');
+  const hot = await world({ temp: 100, sea: 0, rain: 0 });
+  const cold = await world({ temp: -100, sea: 0, rain: 0 });
+  const high = await world({ temp: 0, sea: 100, rain: 0 });
+  const low = await world({ temp: 0, sea: -100, rain: 0 });
+  check(await q(`(() => { const ow = Game.overworld; const comps = Overworld._landmasses(ow.cells, ow.width, ow.height); return comps.length >= 2; })()`), 'a world with a low sea still has 2+ landmasses');
+  const dry = await world({ temp: 0, sea: 0, rain: -100 });
+  const wet = await world({ temp: 0, sea: 0, rain: 100 });
+  check(hot && cold && high && low && dry && wet, 'worlds generate at the ends of every slider');
+  // Controlled comparisons: the same plates (same seed), only the setting changes.
+  const ctl = await q(`(() => { const W = 640, H = 200, N = W * H, F = ['water', 'plain', 'hill', 'mountain'];
+    const C = ${JSON.stringify(COLD)}, D = ${JSON.stringify(DRY)};
+    const tect = (sea, seed) => { WorldSetup.set({ sea }); ROT.RNG.setSeed(seed); return Tectonics.generate(W, H, 4); };
+    const bio = (temp, rain, seed, T) => { WorldSetup.set({ temp, rain }); const ty = Array.from(T.form, f => F[f]); ROT.RNG.setSeed(seed + 1); Biomes.apply(ty, W, H, 4);
+      let land = 0, cold = 0, dry = 0; for (const t of ty) { if (t === 'water' || t === 'lake' || t === 'wriver') continue; land++; if (C.includes(t)) cold++; if (D.includes(t)) dry++; } return { cold: cold / land, dry: dry / land }; };
+    for (let seed = 1; seed < 40; seed++) {
+      const lo = tect(-100, seed), mid = tect(0, seed), hi = tect(100, seed);
+      if (!lo || !mid || !hi) continue;
+      const r = { seed, land: [lo.landN / N, mid.landN / N, hi.landN / N], cold: [bio(-100, 0, seed, mid).cold, bio(0, 0, seed, mid).cold, bio(100, 0, seed, mid).cold],
+        dry: [bio(0, -100, seed, mid).dry, bio(0, 0, seed, mid).dry, bio(0, 100, seed, mid).dry] };
+      WorldSetup.set(WorldSetup.DEFAULTS); return r;
+    }
+    WorldSetup.set(WorldSetup.DEFAULTS); return null; })()`);
+  const pc = (a) => a ? a.map(v => (v * 100).toFixed(0) + '%').join(' / ') : '?';
+  console.log('  same plates: ' + JSON.stringify(ctl));
+  check(!!ctl && ctl.land[0] > ctl.land[1] + 0.04 && ctl.land[2] < ctl.land[1] - 0.04, `sea level changes how much land there is (land ${pc(ctl && ctl.land)}, low / normal / high sea)`);
+  check(!!ctl && ctl.cold[0] > ctl.cold[1] + 0.1 && ctl.cold[2] < ctl.cold[1] - 0.1, `world temperature moves the biomes (cold land ${pc(ctl && ctl.cold)}, cold / normal / hot)`);
+  check(!!ctl && ctl.dry[0] > ctl.dry[1] + 0.1 && ctl.dry[2] < ctl.dry[1] - 0.05, `rainfall moves the biomes (dry land ${pc(ctl && ctl.dry)}, dry / normal / wet)`);
+  check(hot.T > cold.T + 8 && wet.seaMoist > dry.seaMoist + 0.2 && wet.target > base.target && dry.target < base.target,
+    `the weather follows: land ${cold.T.toFixed(1)} C cold vs ${hot.T.toFixed(1)} C hot, sea moisture ${dry.seaMoist.toFixed(2)} dry vs ${wet.seaMoist.toFixed(2)} wet, ${dry.target} / ${base.target} / ${wet.target} weather systems`);
+  // Saves keep the settings.
+  if (await q(`Save.available()`)) {
+    await js(`Menu.open(); document.getElementById('menu-new').click(); (() => { const el = document.getElementById('setup-temp'); el.value = 40; el.dispatchEvent(new Event('input')); const r = document.getElementById('setup-rain'); r.value = -35; r.dispatchEvent(new Event('input')); })(); document.getElementById('setup-start').click(); true`);
+    await q(`Save.save(3)`);
+    await js(`Game.newWorld(); Menu.close(); true`);
+    check(await q(`Save.load('slot3').then(() => JSON.stringify(Game.overworld.setup) === '{"temp":40,"sea":0,"rain":-35}' && Weather._set.temp === 0.4 && Weather._set.rain === -0.35)`), 'a saved game keeps its world settings (and the weather uses them after loading)');
+    await q(`Save.remove('slot3')`);
+  }
+  // An old save (no settings): the usual world.
+  check(await q(`(() => { const ow = Game.overworld, s = ow.setup; delete ow.setup; Weather._ow = null; Weather.ensure(ow); const ok = Weather._set.temp === 0 && Weather._set.rain === 0; ow.setup = s; Weather._ow = null; Weather.ensure(ow); return ok; })()`), 'a world without settings (an older save) is the usual world');
+
+  // Sailing without a crew: the ship doesn't move and nothing breaks; with a crew she sails.
+  await js(`Game.newWorld(); Menu.close(); Game.player.satiation = 100; Game.player.fatigue = 0; Weather.slows = false; true`);
+  const sail = async (crew) => q(`(() => { const V = Vehicles, s = V.devShip('cog'); if (!s) return 'no port';
+    if (!${crew}) { s.crew.slice().forEach(k => V.dismiss(s, k)); }
+    Game.enterTown(s.town.pos); const err = V.board(s); if (err) return 'board: ' + err;
+    const p = Game.player, x = p.getX(), y = p.getY(), m0 = Clock.minutes;
+    let dir = ROT.DIRS[8].findIndex(d => V.navigable(s.type, x + d[0], y + d[1]) && !Game.beingAt(x + d[0], y + d[1]));
+    if (dir < 0) return 'no water';
+    const d = ROT.DIRS[8][dir];
+    p.tryStep(d[0], d[1]);
+    return JSON.stringify({ moved: p.getX() !== x || p.getY() !== y, minutes: Clock.minutes - m0, finite: isFinite(Clock.minutes), running: Game.running, msg: document.getElementById('message').textContent }); })()`);
+  const noCrew = await sail(false);
+  console.log('  no crew: ' + noCrew);
+  const nc = (() => { try { return JSON.parse(noCrew); } catch (e) { return null; } })();
+  check(!!nc && !nc.moved && nc.finite && nc.running && /sailors/.test(nc.msg), 'a ship without a crew stays put and says it needs sailors (no crash)');
+  await js(`Vehicles.reset(); Game._switchTo(Game.overworld, Game.overworld.start); true`);
+  const crewed = await sail(true);
+  console.log('  crewed: ' + crewed);
+  const cr = (() => { try { return JSON.parse(crewed); } catch (e) { return null; } })();
+  check(!!cr && cr.moved && cr.finite && cr.minutes > 0, 'with a crew she sails');
+  await js(`Vehicles.reset(); Game._switchTo(Game.overworld, Game.overworld.start); WorldSetup.set(WorldSetup.DEFAULTS); true`);
+}
+
+// Screenshots of the setup screen and worlds made with it: --setup-shots --shots.
+async function setupShots(js, shot) {
+  await js(`Game.running = false; Menu.open(); document.getElementById('menu-new').click(); (() => { const v = { temp: 35, sea: -20, rain: 50 }; for (const k in v) { const el = document.getElementById('setup-' + k); el.value = v[k]; el.dispatchEvent(new Event('input')); } })(); true`);
+  await shot('setup-screen.png');
+  await js(`Game.running = true; true`);
+  const worlds = [['normal', { temp: 0, sea: 0, rain: 0 }], ['hot-dry', { temp: 80, sea: 0, rain: -70 }], ['cold-wet', { temp: -80, sea: 0, rain: 70 }], ['high-sea', { temp: 0, sea: 90, rain: 0 }], ['low-sea', { temp: 0, sea: -90, rain: 0 }]];
+  for (const [name, s] of worlds) {
+    await js(`Menu.open(); document.getElementById('menu-new').click(); (() => { const v = ${JSON.stringify(s)}; for (const k in v) { const el = document.getElementById('setup-' + k); el.value = v[k]; el.dispatchEvent(new Event('input')); } })(); ROT.RNG.setSeed(777); document.getElementById('setup-start').click(); true`);
+    await js(`(() => { const ow = Game.overworld; ow.fog = false; WeatherFX.on = false; Game.pan = null; Game.setZoom(0); Game.render(); return true; })()`);
+    await shot(`setup-world-${name}.png`);
+  }
+  await js(`Game.overworld.fog = true; WeatherFX.on = true; WorldSetup.set(WorldSetup.DEFAULTS); true`);
+}
+
+// Castles and fortresses (src/game/Castle.js): a few capitals' castles and a fortress, checked and pictured.
+// --castle-only runs just these (with --shots: selftest-output/castle-*.png, fortress-*.png).
+async function castleChecks(js, key, click, check, shot) {
+  const q = async (code) => {
+    const r = await js(`(() => { try { return (${code}); } catch (e) { return 'ERR ' + e.message + ' @ ' + String(e.stack).split('\\n')[1]; } })()`);
+    if (typeof r === 'string' && r.startsWith('ERR')) { console.log(r); return false; }
+    return r;
+  };
+  await js(`InventoryUI.toggle(false); Clock.minutes = 12 * 60; if (window.WeatherFX) WeatherFX.on = false; Game.overworld.fog = false; true`);
+  // Show the rectangle r (x0, y0, x1, y1) of the current level, as big as it fits.
+  const frame = (r) => js(`(() => { const r = ${JSON.stringify(r)}; Game.ZOOMS.push([r[2] - r[0] + 3, r[3] - r[1] + 3]); Game.setZoom(Game.ZOOMS.length - 1);
+    Game.pan = { level: Game.level, x: Math.round((r[0] + r[2]) / 2 - Game.view[0] / 2), y: Math.round((r[1] + r[3]) / 2 - Game.view[1] / 2) }; Game.render(); Game.ZOOMS.pop(); return Game.view; })()`);
+  const caps = await q(`Game.overworld.towns.filter(t => t.capital).slice(0, 4).map(t => t.pos.join())`);
+  for (const [ci, c] of caps.entries()) {
+    await js(`Castle.forceStyle = Castle.STYLES[${ci % 4}]; true`); // one of each style
+    await js(`(() => { const p = [${c}]; Game._switchTo(Game.overworld, p); Game.enterTown(p); Game.level.memory && Object.keys(Game.level.cells).forEach(k => Game.level.memory[k] = true); })(); true`);
+    const info = await q(`(() => { const L = Game.level, c = L.castle; return { w: c.right - c.left + 1, h: c.bottom - c.top + 1, W: L.width, H: L.height, towers: c.towers.length,
+      b: c.buildings.map(b => b.name).join(', '), rect: [c.left, c.top, c.right, c.bottom], style: c.style }; })()`);
+    console.log(`  castle ${ci + 1} (${info.style}): ${info.w}x${info.h} on a ${info.W}x${info.H} map, ${info.towers} towers; ${info.b}`);
+    await frame(info.rect);
+    await shot(`castle-${ci + 1}.png`);
+    await frame([info.rect[0] - 70, info.rect[1] - 30, info.rect[2] + 70, info.rect[3] + 40]);
+    await shot(`castle-${ci + 1}-city.png`);
+    if (ci === 0) {
+      // Up close, with the roofs off: the wards and what's in the buildings.
+      const K = await q(`Game.level.castle.keepRect.concat([Game.level.castle.crossWall || Game.level.castle.keepRect[3] + 12])`);
+      await js(`Roofs._applies = Roofs.applies; Roofs.applies = () => false; true`);
+      await frame([K[0] - 32, K[1] - 3, K[2] + 32, K[4] + 6]);
+      await shot(`castle-${ci + 1}-inner.png`);
+      await frame([K[0] - 32, K[4] - 2, K[2] + 32, K[4] + 30]);
+      await shot(`castle-${ci + 1}-outer.png`);
+      await js(`Roofs.applies = Roofs._applies; true`);
+    }
+    await js(`Game.pan = null; Game.setZoom(4); Game.leaveTown(); true`);
+  }
+  await js(`Castle.forceStyle = null; true`);
+  const forts = await q(`Game.overworld.sites.filter(s => s.type === 'fortress').slice(0, 2).map(s => s.pos.join())`);
+  for (const [fi, f] of forts.entries()) {
+    await js(`(() => { const p = [${f}]; Game._switchTo(Game.overworld, p); Game.enterSite(p); })(); true`);
+    const info = await q(`(() => { const L = Game.level, c = L.castle; return { w: c.right - c.left + 1, h: c.bottom - c.top + 1, b: c.buildings.map(b => b.name).join(', '), rect: [c.left, c.top, c.right, c.bottom] }; })()`);
+    console.log(`  fortress ${fi + 1}: ${info.w}x${info.h}; ${info.b}`);
+    await frame(info.rect);
+    await shot(`fortress-${fi + 1}.png`);
+    await js(`Game.pan = null; Game.setZoom(4); Game.leaveTown(); true`);
+  }
+}

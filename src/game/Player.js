@@ -36,9 +36,11 @@ Player.prototype.act = function () {
   Game.engine.lock();
   this.dodging = false;
   this._myTurn = true;
+  if (Crime.onPlayerTurn()) { return; } // your time in jail is up (src/systems/Crime.js)
   Game.render();
   window.addEventListener("keydown", this);
-  if (this.path) { this._continueTravel(); }
+  if (this.task) { this._continueTask(); } // picking a lock, searching (src/ui/Interact.js)
+  else if (this.path) { this._continueTravel(); }
 };
 
 // Our action is done: time passes (the land's minutes on the world map, 1 minute elsewhere), then
@@ -66,6 +68,9 @@ Player.prototype._endTurn = function () {
     this._wildCarry -= minutes;
   }
   this._lastDir = null;
+  Crime.afterPlayer(); // anyone see you where you shouldn't be? (src/systems/Crime.js)
+  // Dev mode's fixed time per turn (Esc > Options) wins over all of the above.
+  if (typeof Dev !== "undefined" && Dev.on && Dev.step > 0 && isFinite(minutes)) { minutes = Dev.turnMinutes(minutes); this._wildCarry = 0; }
   Game.passTime(minutes);
   if (!Game.running) { return; } // starved
   Game.engine.unlock();
@@ -101,6 +106,13 @@ Player.DOOR_KEYS = { c: true, C: true };
 Player.prototype.handleEvent = function (e) {
   if (UI.isBlocking() || !this._myTurn) { return; } // a menu or window is open: keys belong to it
 
+  // Any key stops a lock being picked or a search.
+  if (this.task) {
+    e.preventDefault();
+    this.stopTask();
+    UI.show("You stop.");
+    return;
+  }
   // Any key stops a click-to-move walk.
   if (this.path) {
     e.preventDefault();
@@ -120,7 +132,8 @@ Player.prototype.handleEvent = function (e) {
     this.dodge();
   } else if (Player.EXIT_KEYS[e.key]) {
     e.preventDefault();
-    if (Game.level.exitOnEdge) { this.stopListening(); Game.leaveTown(); }
+    if (Game.level.devRoom) { this.stopListening(); DevRoom.leave(); } // back from the dev test room (src/game/DevRoom.js)
+    else if (Game.level.exitOnEdge) { this.stopListening(); Game.leaveTown(); }
     else if (Game.level.ground) { UI.show("You're upstairs: take the stairs down (>) first."); }
     else { UI.show("X leaves a town. In a dungeon or a cave, take the stairs up (<)."); }
   } else if (Player.TALK_KEYS[e.key]) {
@@ -161,6 +174,8 @@ Player.prototype.tryStep = function (dx, dy) {
     var moored = Vehicles.at(newX, newY).filter(function (o) { return o.kind === "sea"; })[0];
     if (moored) { var berr = Vehicles.board(moored); if (berr) { UI.show(berr); } return !berr; }
   }
+  // The dev test room's summoning stone (src/game/DevRoom.js).
+  if (!cell.passable && Game.level.devRoom && DevRoom.use(cell)) { return false; }
   // Walking into a plaque or a shrine at a monument reads it or prays (src/game/Sites.js).
   if (!cell.passable && Game.level.site && (cell.type === "plaque" || cell.type === "shrine")) { Sites.use(cell, this); return false; }
   // Walking into a stables desk, a shipyard desk or the hiring board opens it.
@@ -170,6 +185,22 @@ Player.prototype.tryStep = function (dx, dy) {
       UI.show(cell.passable ? "Land. Press E to drop anchor and go ashore in the boat (at a harbour, \u222a, E docks)." : Vehicles.isWater(cell) || Vehicles.isRiver(cell) ? "The " + Vehicles.SHIPS[Vehicles.ship().type].name.toLowerCase() + " can't go there (" + Vehicles.SHIPS[Vehicles.ship().type].draft + " draft" + (Vehicles.isDeep(cell) ? ": that's deep ocean, it keeps to the coastal waters" : "") + ")." : "Rocks.");
     } else if (Tiles[cell.type] && Tiles[cell.type].peak) { UI.show("The mountains are too steep to climb."); }
     return false;
+  }
+  // A ship without enough sailors (or rowers) can't move: say why instead of taking the step.
+  if (Vehicles.afloat()) {
+    var serr = Vehicles.canSail(Vehicles.ship());
+    if (serr) { this.stopTravel(); UI.show(serr + " Hire hands at a tavern's board (V: ship and crew), or press E by the shore to go ashore."); return false; }
+  }
+  // A locked door (src/game/Homes.js): your key opens it; otherwise pick it (right-click).
+  var lock = Homes.lockAt(Game.level, newX + "," + newY);
+  if (lock) {
+    if (Homes.hasKey(this.inventory, lock)) { Homes.unlock(lock); UI.show("You unlock the door with your key."); }
+    else {
+      var picks = this.inventory.count("lockpick");
+      UI.show("Locked." + (picks ? " Right-click the door to pick the lock (DC " + lock.dc + ")." : " You'd need the key, or a lockpick."));
+      this.stopTravel();
+      return false;
+    }
   }
   var being = Game.beingAt(newX, newY);
   if (being && being.companion && !being.downed) {
@@ -199,9 +230,20 @@ Player.prototype.tryStep = function (dx, dy) {
 // F: attack an enemy next to you, or (with a bow) the nearest one you can see.
 Player.prototype.attackCommand = function () {
   var self = this;
-  var adjacent = (Game.level.beings || []).filter(function (b) { return b.hostile && b.isAlive() && self.distanceTo(b) <= 1; });
+  var adjacent = (Game.level.beings || []).filter(function (b) { return b.hostile && b.isAlive() && !b.hidden && self.distanceTo(b) <= 1; });
   var enemy = adjacent[0] || Game.enemyInSight();
-  if (!enemy) { UI.show("There's nothing to attack."); return false; }
+  if (!enemy) {
+    // Nobody hostile: F twice on someone next to you attacks them (a crime, in town).
+    var folk = (Game.level.beings || []).filter(function (b) { return b instanceof Villager && !b.companion && !b.hidden && b.isAlive() && self.distanceTo(b) <= 1; });
+    if (folk.length) {
+      var t = folk.indexOf(this._confirm) >= 0 ? this._confirm : null;
+      if (t) { this._confirm = null; return this.attackTarget(t); }
+      this._confirm = folk[0];
+      UI.show("Attack " + (folk[0].name || "them") + "? Press F again to attack.");
+      return false;
+    }
+    UI.show("There's nothing to attack."); return false;
+  }
   return this.attackTarget(enemy);
 };
 
@@ -222,10 +264,12 @@ Player.prototype.attackTarget = function (target) {
     return false;
   }
   UI.clear();
-  if (opts.advantage) { UI.log(target.stats.name + " is off balance: you attack with advantage.", "hit"); }
+  Crime.beforeAttack(target, opts); // the first blow on someone who hasn't seen you coming: advantage, and silent
+  if (opts.advantage && target.offBalance) { UI.log(target.stats.name + " is off balance: you attack with advantage.", "hit"); }
   if (opts.disadvantage) { UI.log("Shooting point-blank: disadvantage.", "miss"); }
   Combat.attack(this, target, atk, opts);
   if (target.isAlive() && target.noticeAttack) { target.noticeAttack(this); }
+  Crime.afterAttack(target); // noise, witnesses, the victim runs or fights
   this._endTurn();
   return true;
 };
@@ -239,6 +283,7 @@ Player.prototype.dodge = function () {
 };
 
 Player.prototype.die = function (from) {
+  if (Crime.downed(from)) { return; } // beaten by the watch: you wake up in a cell
   if (from && from.stats) {
     var name = from.stats.name;
     Game.gameOver(name === "Pedro" ? "Pedro's greataxe cuts you down." : "The " + name.toLowerCase() + " kills you.", "You died", "Pedro keeps his ananas.");
@@ -275,7 +320,7 @@ Player.prototype.sleep = function (where) {
   if (!Game.running) { return true; }
   this.fatigue = 0;
   this.stats.hp = this.stats.maxHp;
-  UI.log((where === "inn" ? "You sleep soundly in a tavern bed." : where === "home" ? "You sleep in your own bed at home." : "You pitch your tent and sleep.") +
+  UI.log((where === "inn" ? "You sleep soundly in a tavern bed." : where === "home" ? "You sleep in your own bed at home." : where === "cell" ? "You sleep badly on the prison bunk." : "You pitch your tent and sleep.") +
     " 8 hours pass. It's now " + Clock.text() + ". You feel rested (HP " + this.stats.hp + ").", "hit");
   // Townsfolk have moved on while you slept.
   if (Game.level.name === "town") { Game.level.beings.forEach(function (b) { b.placeForTime(); }); }
@@ -337,7 +382,11 @@ Player.prototype.equipFromBag = function (index, slot) {
 
   this.inventory.slots[index] = null;
   this.equipment[s] = stack.id;
-  if (old) { this.inventory.slots[index] = { id: old, qty: 1 }; }
+  // Stolen gear stays stolen when you wear it (src/systems/Crime.js).
+  this.stolenGear = this.stolenGear || {};
+  var wasStolen = !!this.stolenGear[s];
+  this.stolenGear[s] = !!stack.stolen;
+  if (old) { this.inventory.slots[index] = wasStolen ? { id: old, qty: 1, stolen: true } : { id: old, qty: 1 }; }
   var text = "You equip the " + item.name + ".";
   if (conflict) {
     var off = this.equipment[conflict];
@@ -359,13 +408,15 @@ Player.prototype.equipFromBag = function (index, slot) {
 Player.prototype.unequip = function (slot, index) {
   var id = this.equipment[slot];
   if (!id) { return false; }
+  var hot = !!(this.stolenGear && this.stolenGear[slot]);
   if (index !== undefined && index !== null && !this.inventory.slots[index]) {
-    this.inventory.slots[index] = { id: id, qty: 1 };
-  } else if (this.inventory.add(id, 1) > 0) {
+    this.inventory.slots[index] = hot ? { id: id, qty: 1, stolen: true } : { id: id, qty: 1 };
+  } else if (this.inventory.add(id, 1, hot ? { stolen: true } : null) > 0) {
     UI.show("Your bag is full.");
     return false;
   }
   this.equipment[slot] = null;
+  if (this.stolenGear) { this.stolenGear[slot] = false; }
   UI.show("You take off the " + Items.get(id).name + ".");
   InventoryUI.refresh();
   Game.render();
@@ -491,8 +542,8 @@ Player.prototype._describeHere = function () {
   } else if (parked) {
     UI.show(parked.name + " is waiting here. Press E to take it with you.");
   } else if (poi) {
-    UI.show(poi.kind === "town" ? (poi.capital ? "The capital, " : "The town of ") + poi.name + " (" + Economy.faction(poi.faction).name + ", pop. " + Economy.popText(poi) +
-      ", makes " + Economy.goodsText(poi) + "). Press E to go in." : poi.kind === "landmark" ? poi.name + " (" + Landmarks.TYPES[poi.type].name.toLowerCase() + "). Press E to explore it." :
+    UI.show(poi.kind === "town" ? (poi.capital ? "The capital, " : "The " + Economy.placeWord(poi) + " of ") + poi.name + " (" + Economy.faction(poi.faction).name + ", pop. " + Economy.popText(poi) +
+      (poi.goods && poi.goods.length ? ", makes " + Economy.goodsText(poi) : "") + "). Press E to go in." : poi.kind === "landmark" ? poi.name + " (" + Landmarks.TYPES[poi.type].name.toLowerCase() + "). Press E to explore it." :
       poi.kind === "site" ? poi.name + " (" + Sites.TYPES[poi.type].name.toLowerCase() + "). Press E to go in." : poi.name + ", a dungeon. Press E to go down.");
   } else if (traveller) {
     UI.show("The " + traveller.name + " is here. Press E to " + (traveller instanceof Caravan ? "trade." : "talk."));
@@ -509,6 +560,14 @@ Player.prototype._describeHere = function () {
     UI.show("Stairs lead down. Press E to go down.");
   } else if (cell.type === "ubed") {
     UI.show("Someone's bed. Best not.");
+  } else if (cell.type === "jailstairs") {
+    UI.show("Stairs down to the cells. Press E to go down.");
+  } else if (cell.type === "jailup") {
+    UI.show("Stairs up, out of here. Press E to climb.");
+  } else if (cell.type === "trapdoor") {
+    UI.show("A trapdoor in the floor, with a ladder going down. Press E to climb down.");
+  } else if (cell.type === "pbunk") {
+    UI.show(Crime.prison && Crime.prison.jail === Game.level ? "Your bunk. Press E to sleep or serve your time." : "A prison bunk.");
   } else if (Sites.describe(cell)) {
     UI.show(Sites.describe(cell));
   } else if (chest) {
@@ -546,7 +605,20 @@ Player.prototype._interact = function () {
     return;
   }
   if (chest) {
+    if (chest.lock && !chest.lock.open) {
+      if (Homes.hasKey(this.inventory, chest.lock)) { Homes.unlock(chest.lock); UI.show("You unlock it with your key."); InventoryUI.openChest(chest); }
+      else { UI.show("It's locked. Right-click it to pick the lock" + (this.inventory.count("lockpick") ? "" : " (you'd need a lockpick)") + "."); }
+      return;
+    }
     InventoryUI.openChest(chest);
+  } else if (cell.type === "jailstairs") {
+    Jail.go(Game.level); // down to the cells (src/game/Jail.js)
+  } else if (cell.type === "jailup") {
+    Jail.up(Game.level);
+  } else if (cell.type === "trapdoor" && Game.level.den) {
+    Jail.goDen(Game.level);
+  } else if (cell.type === "pbunk") {
+    Crime.bunk();
   } else if (traveller) {
     traveller.interact(this);
   } else if (poi) {

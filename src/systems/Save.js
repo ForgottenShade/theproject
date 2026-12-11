@@ -35,6 +35,7 @@ var Save = {
     Estate: ["homes", "businesses", "staff", "_nextId", "_hour"],
     Economy: ["factions", "towns", "caravans", "collectors", "news", "_minutes", "overworld"],
     Adventurers: ["list", "_hour", "_pool"],
+    Crime: ["bounty", "prison", "_id"],
     Wilds: ["ow", "kept"],
     Overworld: ["tect", "trenches"],
     MapUI: ["showNames"],
@@ -181,7 +182,13 @@ var Save = {
     return found;
   },
 
+  // (In the dev test room you're saved back where you came from: src/game/DevRoom.js.)
   snapshot: function () {
+    var undo = typeof DevRoom !== "undefined" ? DevRoom.outForSave() : null;
+    try { return this._snapshot(); } finally { if (undo) { undo(); } }
+  },
+
+  _snapshot: function () {
     this._registry();
     var statics = this._staticMap(), ctors = this._ctors, self = this;
     var ids = new Map(), objs = [], queue = [];

@@ -86,7 +86,7 @@ var Quests = {
         q.text = "My friend went down into " + q.dungeon.name + " and never came back. Level " + q.depth + ", I'd guess. Please, bring them home.";
       }
     } else {
-      var towns = Game.overworld.towns.filter(function (t) { return t !== town && Overworld.sameLand(t, town); });
+      var towns = Game.overworld.towns.filter(function (t) { return t !== town && t.store !== false && Overworld.sameLand(t, town); }); // (somewhere with a store)
       var d = function (t) { return Math.max(Math.abs(t.pos[0] - town.pos[0]), Math.abs(t.pos[1] - town.pos[1])); };
       towns.sort(function (a, b) { return d(a) - d(b); });
       q.dest = pick(towns.slice(0, 4));

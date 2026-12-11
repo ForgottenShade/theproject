@@ -80,17 +80,20 @@ var Biomes = {
     var toRiver = D.call(Tectonics, W, H, function (k) { return ty[k] === "wriver"; }, null, 2 * S);
     var toFlow = D.call(Tectonics, W, H, function (k) { return ty[k] === "wriver" || ty[k] === "wstream"; }, null, 2 * S);
 
+    // World temperature and rainfall from the new game setup (src/game/WorldSetup.js).
+    var SET = typeof WorldSetup !== "undefined" ? WorldSetup.get() : { temp: 0, rain: 0 };
+    var dT = SET.temp * (typeof WorldSetup !== "undefined" ? WorldSetup.TEMP_BIOME : 0), dW = SET.rain * (typeof WorldSetup !== "undefined" ? WorldSetup.RAIN_BIOME : 0);
     for (var key = 0; key < N; key++) {
       var t0 = ty[key];
       if (t0 !== "plain" && t0 !== "hill" && t0 !== "mountain") { continue; }
       var x = key % W, y = (key - x) / W;
       var lat = Math.abs(y + 0.5 - H / 2) / (H / 2);
-      var temp = 1 - lat * 0.98 + 0.1 * n(x, y, 22 * S, 14 * S, 50) - (t0 === "hill" ? 0.06 : t0 === "mountain" ? 0.14 : 0);
+      var temp = 1 - lat * 0.98 + 0.1 * n(x, y, 22 * S, 14 * S, 50) - (t0 === "hill" ? 0.06 : t0 === "mountain" ? 0.14 : 0) + dT;
       var wet = 0.5 + 0.32 * n(x, y, 16 * S, 9 * S, 0)
         + 0.18 * Math.max(0, 1 - toWater[key] / (6 * S))
         + 0.12 * Math.max(0, 1 - toFlow[key] / (2 * S))
         + 0.18 * Math.max(0, 1 - lat / 0.22)
-        - 0.34 * Math.max(0, 1 - Math.abs(lat - 0.32) / 0.17);
+        - 0.34 * Math.max(0, 1 - Math.abs(lat - 0.32) / 0.17) + dW;
       var type = this.pick(t0, temp, wet);
       if (toRiver[key] <= 2 * S && t0 === "plain" && temp >= 0.4 && type !== "swamp") { type = "floodplain"; } // rivers flood their banks
       ty[key] = type;

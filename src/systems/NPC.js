@@ -38,7 +38,8 @@ Villager.LINES = [
   "Get some sleep, traveller. You look dreadful."
 ];
 
-Villager.prototype.isAlive = function () { return true; };
+// Anyone can be killed (src/systems/Crime.js): until then they have no hit points to speak of.
+Villager.prototype.isAlive = function () { return !this.dead && !(this.stats && this.stats.maxHp && this.stats.hp <= 0 && !this.companion); };
 
 // Where this person should be at the given hour: "work" or "home".
 Villager.prototype.placeFor = function (hour) {
@@ -57,7 +58,8 @@ Villager.prototype._inArea = function (area) {
 
 // Put them straight where they'd be at this time (when you arrive in town, or after sleeping).
 Villager.prototype.placeForTime = function () {
-  if (this.companion || this.captive) { return; }
+  if (this.companion || this.captive || this.dead) { return; }
+  if (this.cs) { Crime.calm(this); } // back in town: whatever they were doing about you is over
   if (this.role === "shopkeeper" || this.role === "leader") { return; }
   var area = this._area();
   var level = this.level;
@@ -77,6 +79,9 @@ Villager.prototype.act = function () {
   if (this.companion) { Companion.act(this); return; }
   if (this.captive) { return; } // tied up until you free them (src/systems/Quests.js)
   if (!Game.running || (Game.level !== this.level && Game.level.ground !== this.level)) { return; } // (they carry on while you're upstairs)
+  if (this.dead) { return; }
+  if (this.cs && Crime.act(this)) { return; } // running for the watch, going to look, fighting (src/systems/Crime.js)
+  if (this.role === "soldier" && Crime.spot(this)) { return; } // the castle's soldiers keep the peace too
   if (this.role === "shopkeeper" || this.role === "leader") { return; } // they mind the counter (or the throne)
   var area = this._area();
   if (this._inArea(area)) {
@@ -155,9 +160,9 @@ Villager.prototype.interact = function () {
 };
 
 // Companions: their own fighting turn, their AC from their gear, downed instead of dead.
-Villager.prototype.getAC = function () { return this.equipment ? Combat.armorClass(this) : 10; };
+Villager.prototype.getAC = function () { return this.equipment ? Combat.armorClass(this) : (this.stats && this.stats.ac) || 10; };
 Villager.prototype.getColor = function () { return this.companion ? Companion.colorOf(this) : this._color; };
-Villager.prototype.die = function () { if (this.companion) { Companion.down(this); } };
+Villager.prototype.die = function (from) { if (this.companion) { Companion.down(this); } else { Crime.npcDied(this, from); } };
 
 Villager.RUDE = ["Can't you see I'm busy?", "What do you want now?", "Hmph.", "Go and bother someone else."];
 Villager.KIDS = ["Are you an adventurer? Have you fought an orc?", "Mum says I can't talk to strangers.", "Wanna see my frog?", "I'm going to be a knight when I grow up!"];

@@ -26,6 +26,9 @@ var Tiles = {
   town:     { ch: "\u2302", fg: "#ffe0a0", bg: "#6a4a20", passable: true, vary: 0 },
   // A capital (a town with a castle) and the roads between towns
   capital:  { ch: "\u03a9", fg: "#fff4c0", bg: "#7a5a28", passable: true, vary: 0 },
+  // Hamlets (a few houses round an inn) and crossroads inns, out between the towns
+  hamlet:     { ch: "\u2229", fg: "#e8c890", bg: "#5a4424", passable: true, vary: 0 },
+  crossroads: { ch: "\u256c", fg: "#ffd890", bg: "#5a4628", passable: true, vary: 0 },
   wroad:    { ch: "\u00b7", fg: "#e0c090", bg: "#5a4628", passable: true, vary: 8, alt: ":" },
 
   // Towns (indoor tiles keep their own light at night)

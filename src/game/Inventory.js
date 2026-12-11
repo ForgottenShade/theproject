@@ -14,13 +14,24 @@ Container.prototype.count = function (id) {
   return this.slots.reduce(function (n, s) { return n + (s && s.id === id ? s.qty : 0); }, 0);
 };
 
+// Stacks can carry tags (src/systems/Crime.js, src/game/Homes.js): stolen (taken from someone), and
+// for keys the lock they open (key) and what it says on the tag (label). Stacks only merge when their
+// tags match.
+Container.TAGS = ["stolen", "key", "label"];
+Container.same = function (a, b) { return !!a.stolen === !!(b && b.stolen) && (a.key || null) === ((b && b.key) || null); };
+Container.tag = function (s, tags) {
+  if (!tags) { return s; }
+  Container.TAGS.forEach(function (t) { if (tags[t]) { s[t] = tags[t]; } });
+  return s;
+};
+
 // Add qty of an item: top up existing stacks first, then use empty slots.
-// Returns how many didn't fit.
-Container.prototype.add = function (id, qty) {
+// Returns how many didn't fit. tags: { stolen, key, label } (optional).
+Container.prototype.add = function (id, qty, tags) {
   var max = Items.get(id).maxStack;
   for (var i = 0; i < this.slots.length && qty > 0; i++) {
     var s = this.slots[i];
-    if (s && s.id === id && s.qty < max) {
+    if (s && s.id === id && s.qty < max && Container.same(s, tags)) {
       var move = Math.min(qty, max - s.qty);
       s.qty += move;
       qty -= move;
@@ -29,7 +40,7 @@ Container.prototype.add = function (id, qty) {
   for (var j = 0; j < this.slots.length && qty > 0; j++) {
     if (!this.slots[j]) {
       var put = Math.min(qty, max);
-      this.slots[j] = { id: id, qty: put };
+      this.slots[j] = Container.tag({ id: id, qty: put }, tags);
       qty -= put;
     }
   }
@@ -43,11 +54,12 @@ Container.prototype.add = function (id, qty) {
 Container.transfer = function (src, si, dst, di) {
   var a = src.slots[si];
   if (!a || (src === dst && si === di)) { return; }
+  if (src !== dst && Container.onTake) { Container.onTake(src, dst, a); }
   var b = dst.slots[di];
   if (!b) {
     dst.slots[di] = a;
     src.slots[si] = null;
-  } else if (b.id === a.id && Items.get(a.id).maxStack > 1) {
+  } else if (b.id === a.id && Items.get(a.id).maxStack > 1 && Container.same(a, b)) {
     var move = Math.min(a.qty, Items.get(a.id).maxStack - b.qty);
     b.qty += move;
     a.qty -= move;
@@ -62,7 +74,8 @@ Container.transfer = function (src, si, dst, di) {
 Container.quickMove = function (src, si, dst) {
   var a = src.slots[si];
   if (!a) { return; }
-  var left = dst.add(a.id, a.qty);
+  if (src !== dst && Container.onTake) { Container.onTake(src, dst, a); }
+  var left = dst.add(a.id, a.qty, a);
   if (left > 0) { a.qty = left; } else { src.slots[si] = null; }
   return left;
 };

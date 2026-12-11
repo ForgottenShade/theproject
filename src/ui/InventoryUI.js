@@ -132,6 +132,7 @@ var InventoryUI = {
         var item = Items.get(stack.id);
         slot.draggable = true;
         slot.classList.add("filled", "rarity-" + item.rarity);
+        if (stack.stolen) { slot.classList.add("stolen"); }
         var glyph = document.createElement("span");
         glyph.className = "glyph";
         glyph.textContent = item.glyph;
@@ -372,7 +373,7 @@ var InventoryUI = {
     t.innerHTML = "";
     var name = document.createElement("div");
     name.className = "tt-name";
-    name.textContent = item.name + (stack.qty > 1 ? " ×" + stack.qty : "");
+    name.textContent = (stack.label || item.name) + (stack.qty > 1 ? " ×" + stack.qty : "");
     name.style.color = Items.RARITY[item.rarity].color;
     var meta = document.createElement("div");
     meta.className = "tt-meta";
@@ -392,6 +393,7 @@ var InventoryUI = {
       t.append(r);
     }
     t.append(desc);
+    if (stack.stolen) { var st = document.createElement("div"); st.className = "tt-stolen"; st.textContent = "Stolen: only a fence will buy it."; t.append(st); }
     t.hidden = false;
     // Keep it on screen: flip to the other side of the cursor near the right or bottom edge.
     var x = e.clientX + 16, y = e.clientY + 16;

@@ -37,11 +37,23 @@ var Economy = {
   BASE: { grain: 4, stone: 6, metal: 20, luxury: 50 },          // gold per unit at normal demand
   PRODUCE: { grain: 1.2, stone: 0.6, metal: 0.4, luxury: 0.25 }, // units per hour per 1000 people
   BUSINESS: { grain: "farms", stone: "a quarry", metal: "a smelter", luxury: "a weavers' hall" },
+  // Colours and rulers for the kingdoms (the first three as before; more come from RULERS).
   FACTION_STYLE: [
     { color: "#e04848", leader: "King Alonso" },
     { color: "#4a7ae8", leader: "Queen Beatriz" },
     { color: "#e8b830", leader: "Duke Ramiro" }
   ],
+  COLORS: ["#e04848", "#4a7ae8", "#e8b830", "#3cc070", "#b05ce0", "#40c8d0", "#f08838", "#e868b0", "#a0d040", "#9a8cf0", "#d0a070", "#60e0b0"],
+  RULERS: [["King", "Kingdom"], ["Queen", "Kingdom"], ["Duke", "Duchy"], ["Duchess", "Duchy"], ["Prince", "Principality"], ["Princess", "Principality"],
+    ["Count", "County"], ["Countess", "County"], ["Margrave", "March"], ["High Chief", "Chiefdom"]],
+  RULER_NAMES: { m: ["Alonso", "Ramiro", "Esteban", "Gonzalo", "Fernando", "Rodrigo", "Ignacio", "Tomas", "Joaquin", "Sancho", "Lope", "Bernardo"],
+    f: ["Beatriz", "Isabel", "Urraca", "Leonor", "Teresa", "Elvira", "Catalina", "Juana", "Mencia", "Sancha", "Ines", "Constanza"] },
+  // Lords of the fiefs a kingdom is split into (Overworld._fiefs): [title, fief]. The crown's own
+  // fief is the Crownlands; a fief's colour is a lighter or darker shade of its kingdom's.
+  LORDS: [["Count", "County"], ["Countess", "County"], ["Baron", "Barony"], ["Baroness", "Barony"], ["Earl", "Earldom"],
+    ["Viscount", "Viscounty"], ["Viscountess", "Viscounty"], ["Lord", "Lordship"], ["Lady", "Lordship"], ["Margrave", "March"]],
+  // Settlements: towns are the full kind; hamlets and crossroads are small (a few houses round an inn).
+  SMALL_POP: [60, 180],
   MAX_STOCK: 400,
   WAGE: 2,            // gold per soldier per day
   MAX_SOLDIERS: 40,
@@ -66,23 +78,49 @@ var Economy = {
     this.news = [];
     this._minutes = 0;
     this._trees = {};
+    this._treeOrder = [];
     var self = this;
 
-    for (var f = 0; f < Overworld.FACTIONS; f++) {
+    var count = overworld.factionCount || (1 + Math.max.apply(null, this.towns.map(function (t) { return t.faction; })));
+    var titles = this.RULERS.slice(3), used = {};
+    for (var f = 0; f < count; f++) {
       var capital = this.towns.filter(function (t) { return t.faction === f && t.capital; })[0];
-      var style = this.FACTION_STYLE[f];
+      var style = this.FACTION_STYLE[f], realm = "Kingdom";
+      if (!style) {
+        // A ruler for each kingdom past the first three: a title (and so the kind of realm) and a name.
+        var title = titles.length ? titles.splice(Math.floor(ROT.RNG.getUniform() * titles.length), 1)[0] : ROT.RNG.getItem(this.RULERS);
+        var fem = /Queen|ess$/.test(title[0]) || (title[0] === "High Chief" && ROT.RNG.getUniform() < 0.5);
+        var pool = this.RULER_NAMES[fem ? "f" : "m"].filter(function (n) { return !used[n]; });
+        var who = ROT.RNG.getItem(pool.length ? pool : this.RULER_NAMES[fem ? "f" : "m"]);
+        // (A faction broken away from a kingdom (Overworld._breakUp) wears a shade of its old colours.)
+        var from = overworld.factionParent && overworld.factionParent[f], color = this.COLORS[f % this.COLORS.length];
+        if (from !== undefined && this.factions[from]) { color = ROT.Color.toHex(ROT.Color.interpolate(ROT.Color.fromString(this.factions[from].color), (f % 2 ? [255, 255, 255] : [20, 20, 20]), 0.4)); }
+        style = { color: color, leader: title[0] + " " + who };
+        realm = title[1];
+      } else if (/Duke/.test(style.leader)) { realm = "Duchy"; }
+      used[style.leader.split(" ").pop()] = true;
       this.factions.push({
-        index: f, name: "Kingdom of " + capital.name, color: style.color, leader: style.leader,
+        index: f, name: realm + " of " + capital.name, color: style.color, leader: style.leader,
         capital: capital, treasury: 400, soldiers: 20, castle: 100, unpaid: 0, taxToday: 0, todayTax: 0,
         towns: this.towns.filter(function (t) { return t.faction === f; })
       });
     }
 
+    this._nameFiefs(overworld, used);
+    // Cultures: kingdoms that broke up (and vassal realms) share one with their neighbours.
+    (overworld.cultures || []).forEach(function (cu) { cu.factions.forEach(function (fi) { if (self.factions[fi]) { self.factions[fi].culture = cu; } }); });
+
     // Goods: a capital farms grain (it has the most mouths to feed). Each faction's regional towns
     // share out stone, metal and luxury goods (one each, in some order), and each also gets a
-    // second good at random, often grain.
+    // second good at random, often grain. Some hamlets and crossroads make one good (with a store
+    // that sells it); the rest only have their inn.
     this.factions.forEach(function (fac) {
-      var regional = fac.towns.filter(function (t) { return !t.capital; });
+      var regional = fac.towns.filter(function (t) { return !t.capital && !t.small; });
+      fac.towns.filter(function (t) { return t.small; }).forEach(function (t) {
+        var makes = ROT.RNG.getUniform() < (t.small === "hamlet" ? 0.55 : 0.35);
+        t.goods = makes ? [ROT.RNG.getItem(["grain", "grain", "grain", "stone", "stone", "metal", "luxury"])] : [];
+        t.store = makes; // a store (and its market) only where something is made
+      });
       var main = ROT.RNG.shuffle(["stone", "metal", "luxury"]);
       regional.forEach(function (t, i) {
         t.goods = [main[i % 3]];
@@ -93,7 +131,7 @@ var Economy = {
     });
 
     this.towns.forEach(function (t) {
-      t.pop = t.capital ? ROT.RNG.getUniformInt(2600, 3600) : ROT.RNG.getUniformInt(350, 1100);
+      t.pop = t.capital ? ROT.RNG.getUniformInt(2600, 3600) : t.small ? ROT.RNG.getUniformInt(self.SMALL_POP[0], self.SMALL_POP[1]) : ROT.RNG.getUniformInt(350, 1100);
       t.housing = Math.round(t.pop * 1.05);
       t.stock = {};
       self.GOODS.forEach(function (g) { t.stock[g] = Math.round(self.target(t, g) * (0.4 + ROT.RNG.getUniform() * 0.8)); });
@@ -115,6 +153,35 @@ var Economy = {
   },
 
   faction: function (i) { return this.factions[i]; },
+
+  // Names, lords and colours for the fiefs of the split kingdoms (overworld.fiefs); each faction
+  // gets its list as fac.fiefs (none if the kingdom is whole). used: ruler names already taken.
+  _nameFiefs: function (overworld, used) {
+    var self = this, fiefs = overworld.fiefs || [];
+    this.factions.forEach(function (fac) { fac.fiefs = fiefs.filter(function (fi) { return fi.faction === fac.index; }); });
+    var lords = this.LORDS.slice(), shade = 0;
+    fiefs.forEach(function (fi) {
+      var fac = self.factions[fi.faction];
+      if (fi.crown) {
+        fi.name = "Crownlands of " + fac.capital.name; fi.lord = fac.leader; fi.color = fac.color; shade = 0;
+        return;
+      }
+      if (!lords.length) { lords = self.LORDS.slice(); }
+      var title = lords.splice(Math.floor(ROT.RNG.getUniform() * lords.length), 1)[0];
+      var fem = /ess$|^Lady$/.test(title[0]);
+      var pool = self.RULER_NAMES[fem ? "f" : "m"].filter(function (n) { return !used[n]; });
+      var who = ROT.RNG.getItem(pool.length ? pool : self.RULER_NAMES[fem ? "f" : "m"]);
+      used[who] = true;
+      fi.lord = title[0] + " " + who;
+      fi.name = title[1] + " of " + fi.seat.name;
+      // Alternately lighter and darker than the kingdom's colour.
+      var base = ROT.Color.fromString(fac.color);
+      fi.color = ROT.Color.toHex(ROT.Color.interpolate(base, shade++ % 2 ? [20, 20, 20] : [255, 255, 255], 0.45));
+    });
+  },
+
+  // Fief number i (level.fief["x,y"] or poi.fief), or null (a kingdom that isn't split has none).
+  fief: function (i) { var fs = this.overworld && this.overworld.fiefs; return fs && i !== undefined ? fs[i] || null : null; },
 
   // ---- Prices ----
 
@@ -192,7 +259,7 @@ var Economy = {
     } else {
       t.pop -= t.pop * 0.0005 * (1 - eaten / need);
     }
-    t.pop = Math.max(50, t.pop);
+    t.pop = Math.max(t.small ? 20 : 50, t.pop);
 
     // The blacksmith needs metal to work.
     var metal = 0.08;
@@ -275,11 +342,23 @@ var Economy = {
 
   // Cheapest travel route between two towns (along roads where possible), as a list of cells
   // from the first town to the second. Cached per starting town.
+  // (Only the TREES most recently used are kept: each is ~1.5 MB on the 640 x 200 map.)
+  TREES: 24,
   route: function (from, to) {
     var tree = this._trees[from.index];
-    if (!tree) { tree = this._trees[from.index] = Overworld.costTree(this.overworld, from.pos, Overworld.travelCost); }
+    var order = this._treeOrder = this._treeOrder || [];
+    var at = order.indexOf(from.index);
+    if (at >= 0) { order.splice(at, 1); }
+    if (!tree) {
+      while (order.length >= this.TREES) { delete this._trees[order.shift()]; }
+      tree = this._trees[from.index] = Overworld.costTree(this.overworld, from.pos, Overworld.travelCost);
+    }
+    order.push(from.index);
     return tree.path(to.pos);
   },
+
+  // Can you get from one town to the other overland? (Not across the sea.)
+  reachable: function (from, to) { return from === to || (from.continent === to.continent && this.routeLength(from, to) < Infinity); },
 
   routeLength: function (from, to) {
     var r = this.route(from, to);
@@ -362,6 +441,8 @@ var Economy = {
 
   // ---- Bits for the screen ----
 
+  // What kind of place it is: "capital", "town", "hamlet" or "crossroads inn".
+  placeWord: function (t) { return t.capital ? "capital" : t.small === "crossroads" ? "crossroads inn" : t.small || "town"; },
   popText: function (t) { return Math.round(t.pop).toLocaleString("en-US"); },
   GOOD_NAMES: { grain: "grain", stone: "stone", metal: "metal", luxury: "luxury goods" },
   goodsText: function (t) { var n = this.GOOD_NAMES; return t.goods.map(function (g) { return n[g]; }).join(", "); }
@@ -463,7 +544,7 @@ Caravan.prototype.depart = function () {
     var qty = Math.floor(Math.min(self.capacity, spare, self.purse / cost));
     if (qty < 3) { return; }
     Economy.towns.forEach(function (d) {
-      if (d === t) { return; }
+      if (d === t || d.store === false || !Economy.reachable(t, d)) { return; } // (no market there, or over the sea)
       // Supply and demand: go where the good is scarcest compared with here (price ratio), for
       // as big a load as possible, and not too far.
       var ratio = Economy.rawPrice(d, g) * 0.9 / cost;
@@ -483,8 +564,9 @@ Caravan.prototype.depart = function () {
     this.goTo(best.to);
   } else {
     // Nothing worth carrying: go and look in another of our own towns.
-    var others = this.faction.towns.filter(function (o) { return o !== t; });
+    var others = this.faction.towns.filter(function (o) { return o !== t && o.store !== false && Economy.reachable(t, o); });
     this.plan = null;
+    if (!others.length) { this.wait = 6; return; }
     this.goTo(ROT.RNG.getItem(others));
   }
 };
@@ -531,7 +613,7 @@ TaxCollector.prototype.depart = function () {
     f.treasury += tax; f.todayTax = (f.todayTax || 0) + tax;
     f.capital.taxOwed -= tax;
     var from = f.capital;
-    var left = f.towns.filter(function (t) { return !t.capital; });
+    var left = f.towns.filter(function (t) { return !t.capital && Economy.reachable(f.capital, t); });
     while (left.length) {
       left.sort(function (a, b) { return Economy.routeLength(from, a) - Economy.routeLength(from, b); });
       from = left.shift();

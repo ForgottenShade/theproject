@@ -131,6 +131,7 @@ var Game = {
   hour: function () { return Clock.hour(); },
 
   passTime: function (minutes, asleep) {
+    if (!isFinite(minutes) || minutes < 0) { minutes = 1; } // never let a bad step time (e.g. a ship that can't move) stall the clock
     Clock.advance(minutes, asleep);
     Economy.advance(minutes); // towns, caravans and tax collectors, once per game hour
     Social.advance();         // townsfolk meet every hour; births and deaths at midnight
@@ -138,25 +139,30 @@ var Game = {
     Vehicles.advance();       // feed, wages and upkeep at midnight, foals, wind, pirates, thieves
     Estate.advance();         // your businesses: workshops, sales and wages at midnight; merchant caravans on the road
     Weather.advance();        // winds, clouds, rain, snow and storms, hour by hour (src/game/Weather.js)
+    if (this.level && this.level.locks) { Homes.relock(this.level); } // owners lock up again in the morning
   },
 
   // ---- Worlds and levels ----
 
   // A brand new world. Towns and dungeon levels are made the first time you go in.
-  newWorld: function () {
+  // settings: the new game setup's { temp, sea, rain } (src/game/WorldSetup.js); none = the usual world.
+  newWorld: function (settings) {
     if (this.engine) { this.engine.lock(); }
+    var setup = WorldSetup.set(settings || WorldSetup.DEFAULTS);
     if (this.player) { this.player.stopListening(); }
     this.dungeon = null;
     this.pedro = null;
     this.running = true;
     Clock.reset();
     Social.reset();
+    Crime.reset();
     Companion.reset();
     Quests.reset();
     Vehicles.reset();
     Estate.reset();
 
     this.overworld = Overworld.generate(this.WORLD[0], this.WORLD[1]);
+    this.overworld.setup = { temp: setup.temp, sea: setup.sea, rain: setup.rain }; // kept with the world (and in saves)
     Wilds.reset(this.overworld); // every other square's ground-level map, made when you get there (src/game/Wilds.js)
     Weather.reset(this.overworld); // winds round the oceans, rain on the hills, storms (src/game/Weather.js)
     Economy.init(this.overworld);
@@ -197,8 +203,8 @@ var Game = {
 
   // Go into the town at overworld position `pos` (default: the home town).
   // `where(level)`: the tile to come in on (walking in from the next square at ground level).
-  enterTown: function (pos, byShip, where) {
-    pos = pos || this.overworld.town;
+  // The level of the town at world position pos, made the first time it's needed.
+  townLevel: function (pos) {
     var poi = this.poiAt(pos[0], pos[1]);
     if (!poi.level) {
       // A capital is twice the area of a town (sqrt 2 times as wide and as tall).
@@ -207,13 +213,22 @@ var Game = {
       poi.level.worldPos = pos;
       this._newScheduler(poi.level);
     }
-    var town = poi.level;
+    return poi.level;
+  },
+
+  enterTown: function (pos, byShip, where) {
+    pos = pos || this.overworld.town;
+    var poi = this.poiAt(pos[0], pos[1]);
+    // Wanted in this kingdom: the gate's shut to you (src/systems/Crime.js).
+    if (Crime.refuse(pos, byShip, where)) { return; }
+    var town = this.townLevel(pos);
     Town.syncGuards(town);
+    Watch.sync(town); // passers-by where their walk has got to, locks done up again
     Adventurers.sync(town); // who's staying at the tavern today
     town.beings.forEach(function (b) { b.placeForTime(); });
     var fac = poi.faction !== undefined ? Economy.faction(poi.faction) : null;
-    UI.show("You walk into " + poi.name + (fac ? (poi.capital ? ", capital of the " : ", a town of the ") + fac.name + " (pop. " + Economy.popText(poi) + ")" : "") +
-      ". Shops: the tavern (beds, food), the blacksmith and the general store (it trades goods too)." +
+    UI.show("You walk into " + poi.name + (fac ? (poi.capital ? ", capital of the " : ", a " + Economy.placeWord(poi) + " of the ") + fac.name + " (pop. " + Economy.popText(poi) + ")" : "") +
+      (poi.small ? ". " + town.shopNames + "." : ". Shops: the tavern (beds, food), the blacksmith and the general store (it trades goods too).") +
       (poi.capital ? " The castle is in the middle: " + fac.leader + " sits on the throne." : "") +
       " The land here: " + (Biomes.name(town.biome) || "grassland").toLowerCase() + (town.shore ? ", on the shore of " + (town.shore.kind === "lake" ? "a lake" : "the sea") : "") + "." +
       (town.water === "river" ? " A river runs through town: cross it on a bridge (=)." : town.water === "stream" ? " A stream runs through town." : "") +
@@ -278,7 +293,7 @@ var Game = {
     poi.mapped = Math.max(poi.mapped || 0, Math.min(levels, GameMap.DEPTH));
     // The map shows where the dungeon is, too.
     var ow = this.overworld, ek = poi.pos.join(","), ec = ow.cells[ek];
-    if (ow.memory && ec && !ow.memory[ek]) { ow.memory[ek] = { ch: ec.ch, fg: ec.fg, bg: ec.bg }; }
+    if (ow.memory && ec && !ow.memory[ek]) { ow.memory[ek] = { ch: ec.ch, fg: ec.fg, bg: ec.bg }; this.lookChanged(ow); }
   },
 
   // Level `depth` (1 = top) of a dungeon, made the first time it's visited.
@@ -450,7 +465,7 @@ var Game = {
     if (!level || !level.beings) { return null; }
     for (var i = 0; i < level.beings.length; i++) {
       var b = level.beings[i];
-      if (b.getX() === x && b.getY() === y && b.isAlive()) { return b; }
+      if (b.getX() === x && b.getY() === y && !b.hidden && b.isAlive()) { return b; }
     }
     return null;
   },
@@ -480,20 +495,22 @@ var Game = {
     if (this.running) { this.render(); }
   },
 
-  // Tint the ground with its faction's colour; the cells along a border get a strong edge.
+  // Tint the ground with its faction's colour (or its fief's shade of it, in a kingdom split
+  // between lords); the cells along a kingdom's border get a strong edge, along a fief's a softer one.
   _borderLook: function (level, x, y, look) {
-    var f = level.owner[x + "," + y];
+    var k0 = x + "," + y, f = level.owner[k0];
     if (f === undefined) { return look; }
-    var edge = false;
-    for (var i = 0; i < 8 && !edge; i += 2) {
-      var o = level.owner[(x + ROT.DIRS[8][i][0]) + "," + (y + ROT.DIRS[8][i][1])];
-      if (o !== undefined && o !== f) { edge = true; }
+    var fiefs = level.fief, me = fiefs ? fiefs[k0] : undefined, edge = 0;
+    for (var i = 0; i < 8 && edge < 2; i += 2) {
+      var nk = (x + ROT.DIRS[8][i][0]) + "," + (y + ROT.DIRS[8][i][1]), o = level.owner[nk];
+      if (o !== undefined && o !== f) { edge = 2; }
+      else if (me !== undefined && o === f && fiefs[nk] !== me) { edge = 1; }
     }
-    var color = Economy.faction(f).color;
+    var color = me !== undefined ? level.fiefs[me].color || Economy.faction(f).color : Economy.faction(f).color;
     var key = look.bg + color + edge;
     var bg = this._borderCache[key];
     if (!bg) {
-      bg = ROT.Color.toHex(ROT.Color.interpolate(ROT.Color.fromString(look.bg), ROT.Color.fromString(color), edge ? 0.75 : 0.35));
+      bg = ROT.Color.toHex(ROT.Color.interpolate(ROT.Color.fromString(look.bg), ROT.Color.fromString(color), edge === 2 ? 0.75 : edge ? 0.58 : 0.35));
       this._borderCache[key] = bg;
     }
     return { ch: look.ch, fg: look.fg, bg: bg, indoor: look.indoor };
@@ -568,7 +585,7 @@ var Game = {
     if (comp.width !== cw || comp.height !== chh) { comp.width = cw; comp.height = chh; }
     var cctx = comp.getContext("2d");
     cctx.clearRect(0, 0, cw, chh);
-    var col = new Uint8Array(N * 3), has = new Uint8Array(N), q = new Int32Array(N);
+    var solid = false, col = new Uint8Array(N * 3), has = new Uint8Array(N), q = new Int32Array(N);
     for (var g = 1; g <= 2; g++) {
       // This group's cells keep their colours; every other cell takes the colour of the nearest one
       // (so the edges of the picture don't fade towards black or the other group).
@@ -618,6 +635,17 @@ var Game = {
         // roads and the like bring their own background), so it goes straight on: 3 full-size copies fewer.
         cctx.imageSmoothingEnabled = true; cctx.imageSmoothingQuality = "low";
         cctx.drawImage(low, 0, 0, cw, chh);
+        solid = true;
+        continue;
+      }
+      if (g === 2 && !job.hole && solid) {
+        // Water over solid land: punch the water cells out of the land, then lay the water underneath.
+        // Two full-size copies instead of three.
+        cctx.globalCompositeOperation = "destination-out"; cctx.imageSmoothingEnabled = false;
+        cctx.drawImage(mask, 0, 0, cw, chh);
+        cctx.globalCompositeOperation = "destination-over"; cctx.imageSmoothingEnabled = true; cctx.imageSmoothingQuality = "low";
+        cctx.drawImage(low, 0, 0, cw, chh);
+        cctx.globalCompositeOperation = "source-over";
         continue;
       }
       octx.drawImage(low, 0, 0, cw, chh);
@@ -751,6 +779,41 @@ var Game = {
     };
   },
 
+  _litN: 0,
+  // Something changed what a level's squares look like away from you (a map bought, a road found): its kept looks go.
+  lookChanged: function (level) { var N = this._nearCache && level && this._nearCache.get(level); if (N) { N.dirty = true; } },
+  // The cells you can see now, as one flag per cell (y * W + x).
+  _visArray: function (level, visible) {
+    var W = level.width, H = level.height, a = new Uint8Array(W * H);
+    for (var k in visible) {
+      var c = k.indexOf(","), x = +k.slice(0, c), y = +k.slice(c + 1);
+      if (x >= 0 && y >= 0 && x < W && y < H) { a[y * W + x] = 1; }
+    }
+    return a;
+  },
+  // Each square's look kept per level (not saved: kept beside it, like _farCache). Thrown away whole when
+  // what you see in rooms, the borders or the shading change; round you (doors, chests, a field cut) and
+  // wherever you can see now, worked out again every time.
+  _nearLooks: function (level, roofSig, borders, relief) {
+    var cache = this._nearCache || (this._nearCache = new WeakMap()), N = cache.get(level), W = level.width, H = level.height;
+    var sig = roofSig + "|" + (borders ? 1 : 0) + "|" + (level.fog ? 1 : 0);
+    if (!N || N.W !== W || N.H !== H || N.sig !== sig || N.relief !== relief || N.dirty) {
+      N = { W: W, H: H, sig: sig, relief: relief, ok: new Uint8Array(W * H), dok: new Uint8Array(W * H), look: new Array(W * H), dim: new Array(W * H) };
+      cache.set(level, N);
+    }
+    var p = this.player, px = p.getX(), py = p.getY(), R = 14;
+    for (var y = Math.max(0, py - R); y <= Math.min(H - 1, py + R); y++) {
+      for (var x = Math.max(0, px - R); x <= Math.min(W - 1, px + R); x++) { N.ok[y * W + x] = 0; N.dok[y * W + x] = 0; }
+    }
+    if (level.fog && this._sightAt && this._sightAt[0] === level && N.seen !== this._sightAt[3]) {
+      // A new look round: what you see now may have changed (and is in memory afresh).
+      N.seen = this._sightAt[3];
+      var v = this._sightAt[4];
+      for (var i = 0; i < v.length; i++) { if (v[i]) { N.ok[i] = 0; N.dok[i] = 0; } }
+    }
+    return N;
+  },
+
   render: function () {
     var level = this.level;
     var p = this.player;
@@ -770,7 +833,7 @@ var Game = {
       this.visible = this._sightAt[3];
     } else if (level.fog) {
       this.visible = Sight.forPlayer(level, p.getX(), p.getY());
-      this._sightAt = [level, p.getX(), p.getY(), this.visible];
+      this._sightAt = [level, p.getX(), p.getY(), this.visible, this._visArray(level, this.visible)];
       for (var key in this.visible) {
         if (level.cells[key]) { level.memory[key] = this._look(key); }
         else if (below) { var seen = Floors.belowLook(level, key); if (seen) { level.seen[key] = seen; } }
@@ -798,6 +861,9 @@ var Game = {
     // a cell, built from numbers instead of drawing 100,000+ cells one by one (_renderFar).
     var far = this._tiny && !below ? this._farBase(level, cam, VW, VH, light, glow, roofs, open, relief, borders, snow, snowM) : null;
     this._farOn = !!far;
+    // Daylight colours for this light, looked up without building a key each time.
+    var LMS = this._litMaps || (this._litMaps = {}), LM = light ? LMS[lightKey] : null;
+    if (light && !LM) { if (++this._litN > 40) { this._litMaps = LMS = {}; this._litN = 0; } LM = LMS[lightKey] = {}; }
     var draw = far ? far.draw : function (x, y, ch, fg, bg, indoor, group, mark) {
       var sx = x - cam[0], sy = y - cam[1];
       if (sx < 0 || sy < 0 || sx >= z[0] || sy >= z[1]) { return; }
@@ -808,7 +874,7 @@ var Game = {
         if (gs) {
           var gl = Floors.glowLight(light, Math.round(gs * 10) / 10), gk = gl.join(",") + "|";
           fg = self._lit(fg, gl, gk); bg = self._lit(bg, gl, gk);
-        } else { fg = self._lit(fg, light, lightKey); bg = self._lit(bg, light, lightKey); }
+        } else { fg = LM[fg] || (LM[fg] = self._lit(fg, light, lightKey)); bg = LM[bg] || (LM[bg] = self._lit(bg, light, lightKey)); }
       }
       var i = sy * VW + sx;
       if (group && bg) {
@@ -827,7 +893,48 @@ var Game = {
       self.display.draw(sx, sy, ch, fg, bg);
     };
 
-    for (var sy = 0; sy < (far ? 0 : z[1]); sy++) {
+    // How a square looks (before daylight): [ch, fg, bg, indoor, group], or null for nothing (unexplored).
+    // lit: on a fogged map, whether you can see it now (else it's drawn dimmed, from memory).
+    var cellLook = function (x, y, k, lit) {
+      var look, cell = level.cells[k];
+      if (level.fog) {
+        if (!level.memory[k]) { return null; }
+        look = lit ? level.memory[k] : Sight.dim(level.memory[k]);
+        if (borders) { look = self._borderLook(level, x, y, look); }
+      } else {
+        if (!cell) { return null; }
+        var roof = roofs && Roofs.cover(level, k, open);
+        if (roof) { var rf = relief ? relief[y * LW + x] : 1; return [roof.ch, Terrain.tint(roof.fg, (1 + rf) / 2), Terrain.tint(roof.bg, rf), false, 0]; }
+        look = self._look(k);
+        if (borders) { look = self._borderLook(level, x, y, look); }
+      }
+      var fg = look.fg, bg = look.bg;
+      if (relief) { var sf = relief[y * LW + x]; if (sf !== 1) { fg = Terrain.tint(fg, (1 + sf) / 2); bg = Terrain.tint(bg, sf); } }
+      var bl0 = cell ? Tiles.blend(cell.type) : 0;
+      return [bl0 && self.FLAT[look.ch] ? "" : look.ch, fg, bg, look.indoor, bl0]; // flat ground: just its colour
+    };
+    // The world map and ground level keep every square's look (Game._nearLooks), so a redraw, above all a pan,
+    // only reads them back; they're worked out again where things can change (round you, what you see now).
+    var NC = !far && !below && (level === this.overworld || level.wilds) ? this._nearLooks(level, roofs ? Object.keys(open).sort().join(".") : "", borders, relief) : null;
+    if (NC) {
+      var vis = level.fog ? this._sightAt[4] : null, W0 = level.width;
+      for (var cy = 0; cy < z[1]; cy++) {
+        var yy = cy + cam[1];
+        for (var cx = 0; cx < z[0]; cx++) {
+          var xx = cx + cam[0], ci = yy * W0 + xx, L0;
+          if (vis && !vis[ci]) {
+            if (!NC.dok[ci]) { NC.dim[ci] = cellLook(xx, yy, xx + "," + yy, false); NC.dok[ci] = 1; }
+            L0 = NC.dim[ci];
+          } else {
+            if (!NC.ok[ci]) { NC.look[ci] = cellLook(xx, yy, xx + "," + yy, true); NC.ok[ci] = 1; }
+            L0 = NC.look[ci];
+          }
+          if (!L0) { hole = true; continue; }
+          draw(xx, yy, L0[0], L0[1], L0[2], L0[3], L0[4]);
+        }
+      }
+    }
+    for (var sy = 0; sy < (far || NC ? 0 : z[1]); sy++) {
       for (var sx = 0; sx < z[0]; sx++) {
         var x = sx + cam[0], y = sy + cam[1];
         var k = x + "," + y;
@@ -886,7 +993,7 @@ var Game = {
     if (below && this.visible) {
       below.beings.forEach(function (b) {
         var bk = b.getX() + "," + b.getY();
-        if (!b.isAlive() || !this.visible[bk] || level.cells[bk] || Floors.roofed(level, bk)) { return; }
+        if (b.hidden || !b.isAlive() || !this.visible[bk] || level.cells[bk] || Floors.roofed(level, bk)) { return; }
         var bc = below.cells[bk];
         draw(b.getX(), b.getY(), b.getChar(), b.getColor(), bc ? bc.bg : null, false);
       }, this);
@@ -895,7 +1002,7 @@ var Game = {
     // Beings on top: the player always, everyone else when in sight.
     var beings = [p].concat(level.beings || []);
     beings.forEach(function (b) {
-      if (b !== p && (!b.isAlive() || !this.canPlayerSee(b))) { return; }
+      if (b !== p && (b.hidden || !b.isAlive() || !this.canPlayerSee(b))) { return; }
       var bkey = b.getX() + "," + b.getY();
       if (b !== p && roofs && Roofs.cover(level, bkey, open)) { return; } // inside another room, under its roof
       var cell = level.cells[bkey];

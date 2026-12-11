@@ -4,7 +4,7 @@ The small roguelike from the three-part
 [RogueBasin rot.js tutorial](https://roguebasin.com/index.php/Rot.js_tutorial),
 built with [rot.js](https://ondras.github.io/rot.js/hp/) and running as an Electron desktop app.
 
-A main menu lets you enter a new world. The world map is 640 x 200 cells, dungeon levels 160 x 50, towns,
+A main menu starts a **New game**, with a setup screen first (see New game setup below). The world map is 640 x 200 cells, dungeon levels 160 x 50, towns,
 landmark and ground-level maps 320 x 320 (capitals 453 x 453); the camera follows you, and `+` / `-` or the mouse wheel zoom from the whole map
 down to a close-up. The map view fills the window and refits whenever you resize it: a zoom level sets
 the smallest part of the map that must be visible, and the view grows to fill the rest of the screen.
@@ -17,8 +17,11 @@ roads (`·`). You start next to the town of Caracas. There are two dungeons (`>`
 Landmarks below): stand on one and press E to go in. Each step on the world map takes as long as the land it
 enters (8 minutes on grass, 10-15 in hills, deserts, forests or marsh), or 4 along a road.
 
-**Towns** have a cellular background of grass and trees. Buildings and dirt roads come from
-`ROT.Map.Digger`, the dungeon generator: its rooms become buildings, its corridors become roads.
+**Towns** have a cellular background of grass and trees. A broad main street winds across the town, a cross
+street meets it at a square with a well, and a few side lanes branch off (dead ends, or joining another street).
+The inn, forge, store, stables and workshops stand round the square; houses line the streets with their doors
+on them, set back a step or two more or less. Hamlets have one winding lane (sometimes a short lane off it);
+the hamlets round a town have a lane of their own and one road to the town (`Town._townStreets`, `Town._lay`).
 The tavern (beds, a hearth), the blacksmith (an anvil) and the general store each have a shopkeeper
 (pink `@`): walk into them to trade with the gold coins you find in dungeons. Villagers (blue and green
 `@`) live in the other houses and walk to work at the shops or in the fields (`≈`) from 7:00 to 18:00,
@@ -37,12 +40,48 @@ they lose you they check where they last saw you, then go back to wandering. A s
 
 All of this runs on the clock, once per game hour, wherever you are (`src/systems/Economy.js`).
 
-- **Kingdoms.** Three factions, each named after its capital. The capital is twice the area of a town and
+- **Kingdoms.** They scale with the land (`src/game/Overworld.js`): every landmass big enough holds one
+  for about every 500 x 16 squares of land fit to build on (up to 5 per landmass, 10 in all; usually 4-7 on
+  the 640 x 200 world), and a kingdom keeps to its own landmass. Capitals spread over each landmass (each
+  in the middle of its share), and each kingdom gets 1-5 regional towns by the size of its share, plus
+  hamlets and crossroads inns. Each is named after its capital; the first three rulers are King Alonso,
+  Queen Beatriz and Duke Ramiro, the rest get a title (and realm: duchy, principality, county, march,
+  chiefdom) and a name. The capital is twice the area of a town and
   has a walled castle in the middle: guards drill in the courtyard (one shown for every 4 soldiers) and
   the faction leader sits on the throne in the keep. Walk up to the leader to hear the state of the realm.
-  Every square of the world belongs to the faction of the nearest town. Press **B** (or the button in the
+- **Borders.** Every holding radiates control in a circle (`Overworld.REACH`, x 4 squares: capital 15,
+  town 9, hamlet 4.5, crossroads 4). Hills, rivers and above all mountains use the reach up faster
+  (`CLAIM_COST`), so borders follow ridges and rivers, and where two claims meet the land goes to the one
+  with more reach to spare. Claims never cross the sea or step onto another landmass. Only towns on the
+  shore claim water, 10 squares out from their own shore; the rest of the sea is nobody's. Land nobody
+  reaches (often 10-20%) is unclaimed. Press **B** (or the button in the
   status bar) on the world map to colour the map by faction and open the faction panel: each kingdom's
-  treasury, tax income, soldiers and castle, and its towns with their people, goods and income.
+  treasury, tax income, soldiers and castle, its towns with their people, goods and income, and its
+  hamlets on one line.
+- **Fiefs and broken-up kingdoms (`Overworld._fiefs`, `_breakUp`).** The bigger kingdoms (land of at least
+  `FIEF_LAND` 430 x 16 squares with a regional town; about two thirds of them at most) are split between 2-3
+  lords: the crown keeps the capital's share and each other part is seated at a regional town, the seats
+  as far apart as they can be. Land goes to the seat it's cheapest to reach, where crossing a river costs
+  90 steps and a stream 30 (`FIEF_COST`), so the borders between parts run along rivers where there are any
+  (about a fifth of those borders; rivers are only 2-3% of the land). The biggest split kingdom always
+  stays together as a **vassal realm**: its lords (Count, Baroness, Earl...) hold their fiefs from the crown,
+  and taxes, soldiers and caravans stay with the kingdom. Every other one after it that can (each part has a
+  town besides its seat and a hamlet, and there's room under `MAX_FACTIONS`) has **broken up into separate
+  factions**: each part's seat becomes a capital with a castle, a ruler, a treasury, a caravan and a tax
+  collector of its own, in a shade of the old kingdom's colour. Either way they share a people (a culture:
+  `level.cultures`, `faction.culture`) and open land with no mountains or sea between. With borders on (B) a
+  fief shows in its own shade with a softer edge, the panel lists each kingdom's places fief by fief with how
+  much of each fief border is river, and the map info names the fief and its lord. Data: `level.fief`
+  ("x,y" -> fief), `level.fiefs`, `poi.fief`, `faction.fiefs`, `Economy.fief(i)`. Selftest: `fiefChecks`,
+  `--fiefs-only` (add `--fief-worlds` for 12 worlds, `--fief-shots --shots` for pictures).
+- **Hamlets (∩) and crossroads (╬).** A few houses along a lane round an inn (with stables), out between
+  the towns; a crossroads inn stands where roads meet, with two roads crossing its whole map. About half
+  the hamlets (a third of the crossroads) make one good: they have a workshop for it and a village store
+  that trades it. The rest have only the inn: no market, so caravans and deliveries skip them. 60-180
+  people; the tax collector calls on them too. No harbours.
+- **Selftest:** `factionChecks` in main.js; `npm run selftest -- --factions-only` runs them with the economy
+  checks (~2 min): kingdom counts, one landmass each, sea claims only off ports, claims within reach, borders
+  along rough land, hamlet and crossroads maps, a save round trip. Add `--shots` for screenshots.
 - **Goods.** Grain, stone, metal and luxury goods. Each town makes one or two of them, and you can see
   it in town: a granary and extra fields (grain), a stonecutter's yard (stone), a smelter (metal), a
   weavers' hall (luxury goods). Capitals farm grain. The goods are items you can carry (they stack to 50).
@@ -65,7 +104,7 @@ All of this runs on the clock, once per game hour, wherever you are (`src/system
   has the metal for their gear (3 each). Above 2000 gold the court spends a tenth of the surplus a day.
 - **Caravans** (`C`, one per castle, so one per kingdom) move one square per game hour, so you can catch
   them. Each picks its next deal by supply and demand: buy a good where it's plentiful, carry it to the
-  town (of any kingdom) where it's scarcest compared with here, for a big load, not too far. Luxury goods
+  town (of any kingdom on its landmass: they used to "arrive" over the sea in an instant) where it's scarcest compared with here, for a big load, not too far. Luxury goods
   for its own capital count half again. It pays a tenth of its profit to its treasury. Walk into a caravan
   to trade with it, at the prices of the nearest town (1 gold dearer when you buy). The general store in
   every town also buys and sells the four goods from the town's stores. Caravans and tax collectors can't
@@ -266,7 +305,8 @@ waters, sail and oars), galley (coastal, oars, fast, fights well, needs 40+ rowe
 cog, junk, small carrack and small frigate (deep: any sea, not rivers). They differ in speed, hold, crew, combat,
 upkeep, berth size and how many carts they carry. Sailing ships go best downwind (the wind is the wind where you are, from the weather: see Weather;
 the HUD shows it), galleys row at the same speed any way. Under-crewed ships are slow; under half the sailors, or
-a galley without rowers, can't move.
+a galley without rowers, can't move: trying to sail says how many hands she needs (before, the clock tried to run
+forever and the game froze).
 
 **At sea.** Walk into your ship (or V, Go aboard) to board; you're drawn as Δ. E at a harbour docks (berth fee);
 E by any shore drops anchor and the boat takes you ashore. A caravan only loads and unloads in a port, if the ship
@@ -358,7 +398,7 @@ farmland and terraces on terraced hills.
 - A dungeon's or a cave's square has its way in (`>`) near the middle; climbing back out brings you there.
 - Your caravan follows you from square to square, and is with you again when you go back to the world map.
 - Town maps are their own designs, so where a wild square meets a town's map the land matches but individual
-  trees and roads don't line up tile for tile.
+  trees don't line up tile for tile. The roads do (see Main roads and city walls below).
 
 **Bulk vs on demand** (`npm run selftest -- --wilds-bench`, measured on the cloud test machine, Electron 45):
 
@@ -376,6 +416,62 @@ squares beside you in idle time just after (Wilds.PREFETCH), so crossing an edge
 (16) maps stay in memory; older ones are thrown away and made again identically if you come back; anything you
 left on the ground there (chests, remains) is kept aside and put back.
 - Selftest: `wildsChecks` in main.js, `npm run selftest -- --wilds-only` (about 20 s).
+
+## Main roads and city walls (src/game/Town.js, src/game/City.js)
+
+spool asked (2026-12-08): cities get an outer wall with a gatehouse on the main road; main roads in every
+place follow the way the roads on the world map go.
+
+- **Main roads follow the world map.** Town.roadExits looks at the 8 squares round a place: every one with a
+  road (or a town) on it gets a main road, starting on the map's edge at the same point the ground-level map
+  next door uses (Wilds.edgePoint, scaled to the map's size; diagonal roads meet at the corner). So walking
+  off a town along its main road you stay on the road on the next square, and coming in from the wilds you
+  arrive on it. You also arrive from the world map on a main road (the western one if there is one).
+- **Towns**: the main roads wind in from their edges to the town square (with its well); where no road comes
+  in from a side, the town has a street of its own that way, so it still spreads round the square. Side
+  lanes and houses line them as before.
+- **Hamlets and crossroads**: the roads meet in the middle (a road that ends there runs on a little as a
+  lane); at a crossroads the inn stands by the crossing.
+- **Capitals**: a stone wall (the castle's stone) two squares thick all round the city, with a ring road just
+  inside it and square towers standing out from it. Every main road runs from the square out through a
+  gate (passage tiles `Π`, type cgate) with a gatehouse guardroom either side (kind "gatehouse", door on
+  the ring road or the gate passage). Outside, the road winds on to the map's edge. The wall shuts the city
+  in: the only ways in are the gates. level.gates = [{ x, y, inside, name ("West Gate"...), angle, towers }]
+  for guards; level.exits = the main roads' edge points.
+- A place with no road on the world map gets a road from the west, as before.
+- Selftest: `wallChecks` in main.js, `npm run selftest -- --walls-only` (about 2 minutes).
+
+## Castles and fortresses (src/game/Castle.js)
+Laid out after real castle plans (Conwy, Hohenzollern, keeps on a rise), so no two are alike and none is a plain box.
+- **A capital's castle** (in a rectangle of about 106 x 59; never under 96 x 54) has a curtain wall two squares
+  thick with towers on the corners and along the longer sides, and a moat. A twin-towered gatehouse with a
+  drawbridge faces the city square; a postern (a small side gate with a footbridge) opens east or west. The city
+  is built round the castle's own outline: a road runs all round the moat and the streets and houses come right
+  up to it (the corners of the rectangle the castle doesn't need are town).
+- Each castle is one of four styles (Castle.STYLES), so no two capitals look alike:
+  - **wards**: an irregular wall of 6-9 sides with round towers, split by a cross wall (Conwy), see below;
+  - **motte**: the keep on its own oval walled mound (a shell keep) at the north of a wide bailey, with its own
+    gate and two towers; the rest of the castle's buildings stand in the bailey;
+  - **courtyard**: a rounder wall of 5-7 sides, one ward, the buildings ringed round an open court with a
+    fountain in the middle;
+  - **quadrangle**: a square plan with square corner and wall towers, the buildings round a quadrangle with a
+    fountain.
+- In the wards style a cross wall splits it into two wards, like Conwy, with a smaller gate between two towers. The **outer ward**
+  is the garrison's: guardroom by the gate, barracks, armoury, stables, smithy, granary, storehouse, brewhouse,
+  kennels by the postern, a training yard (dummies and archery butts) and a well. The **inner ward** is the
+  ruler's: the keep against the north wall (great hall with the throne and long tables, a buttery, the stair
+  hall; the lord's chambers and the roof above; the prison below), the kitchens and bakehouse beside it, the
+  chapel, a privy garden, lawn and a well.
+- Buildings stand against the walls (and share walls with each other) so the middle of each ward stays open,
+  each with its door onto the ward and the furniture of its trade (cots, racks, stalls, hearths and ovens,
+  barrels, granary bins, an altar and pews). Each is placed near what it serves; anything that would cut off
+  a door, a tower or the throne is taken down and tried elsewhere. A layout that doesn't work out is redrawn.
+- The wall-walk runs along the curtain and the cross wall, through every tower (stairs < in each tower).
+- **A fortress** (112 x 72) is a star fort of 4-6 sides with arrowhead bastions (point, shoulders and a narrow
+  neck), a dry ditch, one gate between two towers, the commander's hall at the back, the parade ground with the
+  flag in the middle and the garrison's buildings packed against the walls all round; stone steps lead up to the
+  wall-walk.
+- Selftest: `--castle-only` (with `--shots`: castle-*.png, fortress-*.png); the castle checks in `--sites-only`.
 
 ## Looks: square cells, smooth colours, roofs (src/game/Game.js, src/game/Tiles.js, src/game/Roofs.js)
 
@@ -445,14 +541,14 @@ Winds, clouds, rain, snow, thunderstorms and dust storms, worked out hour by hou
 - **Rain from the hills.** Warm sea fills the air with moisture and the wind carries it inland. Over land it loses a little all the time and a lot where the wind is pushed uphill (the air rises, cools and rains). The windward side of hills and mountains is wet and cloudy, the land behind them dry: a rain shadow.
 - **Weather systems** drift with the wind and swell and fade over a few days: rain fronts start over moist sea; thunderstorms grow where it's hot and wet; dust storms rise over hot dry deserts and steppes. Snow falls where it's freezing.
 - **Travel.** Every kind of weather slows you on the world map and at ground level (rain about +15-45%, thunderstorms +40-80%, snow +25-85% plus lying snow, dust storms +35-100%; `Weather.SLOW`). Hover the weather in the status bar to see by how much. At sea the wind is the wind where your ship is: a strong wind speeds you running before it and slows you beating into it, a calm slows every heading, a gale makes you reef (`Vehicles.windEffect`). Storms at sea slow you too.
-- **What you see.** On the two far (colours-only) zooms: the clouds, drifting round the oceans, dark thunderheads with lightning, white snow clouds, tan dust. Closer in on the world map the same clouds show faintly (`WeatherFX.FAINT`), so you can tell which squares have weather, with rain streaks, snowflakes, blowing dust and lightning flashes where it falls. On settlement maps up close there are no clouds, just what's falling. On settlement maps (towns, sites, ground level) snow lying on the ground whitens it and the roofs (not water); the world map never shows lying snow. Indoors the weather outside is faint. The weather is drawn on its own canvas over the map, from a cached picture and a few hundred particles, and only animates while something falls in view.
+- **What you see.** On the two far (colours-only) zooms: the clouds, drifting round the oceans, dark thunderheads with lightning, white snow clouds, tan dust. Closer in on the world map every square where something falls gets a clear wash with slanting streaks in its colour (blue for rain, dark for thunderstorms, white flakes for snow, tan for dust; `WeatherFX.WET`, one cached picture of the whole world remade only when the weather changes) and dry squares are left clear, with rain streaks, snowflakes, blowing dust and lightning flashes where it falls. On settlement maps up close there are no clouds, just what's falling. On settlement maps (towns, sites, ground level) snow lying on the ground whitens it and the roofs (not water); the world map never shows lying snow. Snow lies deep only on icy land (`Weather.ICY`: glaciers, snowy peaks); everywhere else only `Weather.SNOW_SHARE` (35%) of it settles, a wild map is never more than half whitened (`WeatherFX.SNOW_MAX`) and a town, fort or other settlement map no more than 30% (`SNOW_TOWN`), so tundra and taiga keep their look and streets and walls stay easy to read. No towns stand on glaciers or snowy peaks. Indoors the weather outside is faint. The weather is drawn on its own canvas over the map, from a cached picture and a few hundred particles, and only animates while something falls in view.
 - **Messages.** You're told when it starts or stops raining, snowing, storming or blowing dust where you are.
 - **Saves.** The weather systems, the lying snow, the weather clock and its own random state are saved (`Save.STATE.Weather`); everything else is worked out again from the world on load.
-- **Selftest:** `weatherChecks` (~30 checks), `--weather-only` runs just those (~1 min, add `--shots` for screenshots). `--weather-dump` writes the fields at midsummer and midwinter to `selftest-output/weather-fields.json`.
+- **Selftest:** `weatherChecks` (~37 checks), `--weather-only` runs just those (~1 min, add `--shots` for screenshots). `--weather-dump` writes the fields at midsummer and midwinter to `selftest-output/weather-fields.json`.
 
 ## Flat ground and panning
 
-Flat natural ground (plains, sand, grass, open water: the marks in `Game.FLAT`) is drawn as its colour only, on the world map and on settlement maps; trees, hills, mountains, rocks, roads, buildings and places keep their marks. Panning (middle-drag) doesn't work out your line of sight again, dimmed colours for remembered squares are cached (`Sight.dim`), see-through empty cells aren't drawn at all, and the smooth land layer skips its cut-out when nothing in view is unexplored. A one-square pan at zoom 2 on a well-explored world went from about 76 ms to about 40 ms on the cloud test machine. `--pan-profile` times each part of a pan at every zoom.
+Flat natural ground (plains, sand, grass, open water: the marks in `Game.FLAT`) is drawn as its colour only, on the world map and on settlement maps; trees, hills, mountains, rocks, roads, buildings and places keep their marks. Panning (middle-drag) doesn't work out your line of sight again, dimmed colours for remembered squares are cached (`Sight.dim`), see-through empty cells aren't drawn at all, and the smooth land layer skips its cut-out when nothing in view is unexplored. A one-square pan at zoom 2 on a well-explored world went from about 76 ms to about 40 ms on the cloud test machine. On the world map and ground-level maps each square's finished look (glyph, colours, relief, light) is kept per map (`Game._nearLooks`) and worked out again only round you, for squares newly seen, or when the map changes (`Game.lookChanged`), which took the zoom 2 redraw's own work from about 20 ms to about 5-7 ms; water over solid land is laid with two full-size copies instead of three. `--pan-profile` times each part of a pan at every zoom.
 
 ## World map vision
 
@@ -461,13 +557,30 @@ a hill. Each hill between you and a square blocks half the view, so one hill hid
 what's behind them; a mountain blocks it (you still see the mountain). Towns (and their harbours) are known from the
 start; a bought dungeon map marks the dungeon's entrance too. Caravans and tax collectors only show in sight.
 
+## New game setup (src/game/WorldSetup.js)
+
+Menu > New game opens a setup screen with three sliders (-100 to +100, 0 = the usual world). Start makes the world;
+Back or Esc goes back to the menu.
+
+- **World temperature**: shifts the climate bands (Biomes.js temperature +-0.22) and the weather (+-9 C), so a hot
+  world has more desert, savannah and jungle and little snow; a cold one more tundra, taiga, glacier and snowy winters.
+- **Sea level**: raises or lowers the sea against the tectonic elevation (Tectonics.js, +-0.16). High: drowned coasts
+  and lowlands, more islands and inland lakes (on the same plates land goes from about 28% of the map to 13%; worlds
+  with too little land for the kingdoms are re-rolled, so a finished world keeps 25%+). Low: the continental shelves
+  come up (about 40% land). The fall only lays bare land near the continents, so continents never join across the ocean.
+- **Rainfall**: shifts biome wetness (+-0.22: desert and steppe to forest and swamp), how much moisture the sea gives the
+  air (x 0.5-1.5) and how many weather systems there are at once (42 / 70 / 98).
+
+The settings are kept on the world (`Game.overworld.setup`), so saves keep them; a save from before has the usual world.
+`--setup-only` runs the setup checks (and the sailing-without-crew checks), `--setup-shots --shots` takes screenshots.
+
 ## Pause menu and dev mode
 
-Esc while playing opens the pause menu with a Game tab (resume, new world, controls, quit) and an Options
+Esc while playing opens the pause menu with a Game tab (resume, new game, controls, quit) and an Options
 tab. Its **Dev mode** toggle gives perfect vision everywhere, infinite HP, gold kept topped up to a full
 stack (999), and no hunger or fatigue. Townsfolk get an orange "Dev: set their opinion of you..." line
 (-100 = rival, 0, 100 = friend), and anyone joins you for free (children, shopkeepers, guards, rulers,
-travelling adventurers), past the usual limit of 3.
+travelling adventurers), past the usual limit of 3. With dev mode on, **Time per turn** (1 minute to 1 day) makes every turn take exactly that long, whatever you do, so weather systems and seasons can be watched moving (`Dev.step`, kept in localStorage).
 
 ## Saving and loading (src/systems/Save.js, preload.js)
 

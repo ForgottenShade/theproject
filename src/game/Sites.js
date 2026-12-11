@@ -84,7 +84,7 @@ var Sites = {
     var W = level.width, H = level.height, cells = level.cells, self = this;
     var KEYS = Overworld.keys(W, H);
     var masses = Overworld._landmasses(cells, W, H), massOf = {};
-    masses.slice(0, 2).forEach(function (m, i) { m.forEach(function (k) { massOf[k] = i; }); });
+    masses.forEach(function (m, i) { if (m.length >= 100 * S * S || i < 2) { m.forEach(function (k) { massOf[k] = i; }); } }); // (the landmasses with room for kingdoms)
     var placed = Object.keys(level.pois).map(function (k) { return k.split(",").map(Number); });
     (level.landmarks || []).forEach(function (lm) { (lm.ring || []).forEach(function (r) { placed.push(r); }); });
     var far = function (k, d) { var q = k.split(",").map(Number); for (var i = 0; i < placed.length; i++) { var p = placed[i]; if (Math.abs(p[0] - q[0]) < d && Math.abs(p[1] - q[1]) < d) { return false; } } return true; };
@@ -118,7 +118,7 @@ var Sites = {
     (level.towns || []).filter(function (t) { return t.capital; }).forEach(function (cap) {
       var f = cap.faction;
       var home = massOf[cap.pos.join()];
-      var mine = land.filter(function (k) { return level.owner[k] === f && far(k, 6 * S) && (home === undefined || massOf[k] === home); });
+      var mine = land.filter(function (k) { return level.owner[k] === f && far(k, 4 * S) && (home === undefined || massOf[k] === home); });
       var border = mine.filter(function (k) {
         var q = k.split(",").map(Number);
         for (var d = 0; d < 8; d++) {
@@ -131,7 +131,7 @@ var Sites = {
       if (!list.length) { list = mine; }
       for (var t = 0; t < 40 && list.length; t++) {
         var k = rnd(list);
-        if (!far(k, 6 * S)) { continue; }
+        if (!far(k, 4 * S)) { continue; }
         var before = cells[k];
         var poi = put(k, "fortress", { faction: f, garrison: 10 + Math.floor(ROT.RNG.getUniform() * 7) });
         if (self._road(level, poi, f)) { return; }
@@ -141,7 +141,7 @@ var Sites = {
     });
     // Monuments: near each capital, and one more out in the country.
     var caps = (level.towns || []).filter(function (t) { return t.capital; });
-    for (var m = 0; m < this.WANT.monument; m++) {
+    for (var m = 0; m < Math.max(this.WANT.monument, caps.length + 1); m++) {
       var cap2 = caps[m];
       var cand = land.filter(function (k) {
         if (!far(k, 4 * S)) { return false; }
@@ -156,13 +156,13 @@ var Sites = {
       }
     }
     // Crypts: a few hours' walk from a town. Ruins: anywhere, well away from everything.
-    var towns = level.towns || [];
-    for (var c = 0; c < this.WANT.crypt; c++) {
+    var towns = (level.towns || []).filter(function (t) { return !t.small; });
+    for (var c = 0; c < Math.max(this.WANT.crypt, Math.round(towns.length / 6)); c++) {
       var tw = towns[Math.floor(ROT.RNG.getUniform() * towns.length)];
       var cc = land.filter(function (k) { if (!far(k, 4 * S)) { return false; } var q = k.split(",").map(Number); var dd = Math.max(Math.abs(q[0] - tw.pos[0]), Math.abs(q[1] - tw.pos[1])); return dd >= 4 * S && dd <= 10 * S; });
       if (cc.length) { put(rnd(cc), "crypt"); }
     }
-    for (var r = 0; r < this.WANT.ruins; r++) {
+    for (var r = 0; r < Math.max(this.WANT.ruins, caps.length + 2); r++) {
       var rc = land.filter(function (k) { return far(k, 8 * S); });
       if (!rc.length) { rc = land.filter(function (k) { return far(k, 4 * S); }); }
       if (rc.length) { put(rnd(rc), "ruins"); }
@@ -270,8 +270,8 @@ var Sites = {
   // A fortress: the star fort, the garrison, the camp outside.
   _fortress: function (level, poi) {
     var W = level.width, H = level.height;
-    // The star fort (160 x 90) in the upper middle; the road runs south from its gate, the camp beside it.
-    var X0 = Math.round(W / 2 - 80), Y0 = Math.max(6, Math.round(H / 2 - 60)), X1 = X0 + 159, Y1 = Y0 + 89;
+    // The star fort (112 x 72) in the upper middle; the road runs south from its gate, the camp beside it.
+    var X0 = Math.round(W / 2 - 56), Y0 = Math.max(6, Math.round(H / 2 - 48)), X1 = X0 + 111, Y1 = Y0 + 71;
     City.setBiome(poi.biome);
     var fort = Castle.build(level.cells, X0, Y0, X1, Y1, { kind: "fortress", outside: level.land.ground, level: level });
     if (!fort) { return false; }

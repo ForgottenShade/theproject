@@ -122,12 +122,17 @@ var Tectonics = {
     var SH = 6 * S;
     var L1 = 34 * S, L2 = 12 * S, L3 = 4 * S;
     var mx = Math.max(10, 4 * S), my = Math.max(4, 2 * S);
+    // Sea level (the new game setup, src/game/WorldSetup.js): higher floods the land everywhere; lower only lays
+    // bare the shelves near the continents (fading out offshore), so continents never join across the ocean.
+    var SL = typeof WorldSetup !== "undefined" ? WorldSetup.get().sea * WorldSetup.SEA_ELEV : 0;
     for (var y3 = 0; y3 < H; y3++) {
       for (var x3 = 0; x3 < W; x3++) {
         var j3 = y3 * W + x3;
         var base = contMask[j3] ? 0.5 * Math.min(1, dIn[j3] / SH) : -0.5 * Math.min(1, dOut[j3] / SH);
         if (plate[j3] === sea) { base = -0.55 * Math.min(1, dOut[j3] / (SH * 0.7)); } // the inland sea: deep quickly, so it's a real sea
         var e = base + 0.26 * noise.get(x3 / L1, y3 / L1) + 0.15 * noise.get(x3 / L2 + 40, y3 / L2 + 40) + 0.07 * noise.get(x3 / L3 + 90, y3 / L3 + 90);
+        if (SL > 0) { e -= SL; }
+        else if (SL < 0) { e -= SL * (contMask[j3] ? 1 : plate[j3] === sea ? 0.5 : Math.max(0, 1 - dOut[j3] / (SH * 0.6))); }
         height[j3] = e; // (without the edge of the map: rivers follow this)
         // No land at the very edge of the map.
         var ex = Math.min(x3, W - 1 - x3), ey = Math.min(y3, H - 1 - y3);

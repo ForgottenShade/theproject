@@ -22,6 +22,8 @@ var City = {
     bench:    { ch: "\u2550", fg: "#c09060", bg: "#5a5040", passable: true, vary: 0 },
     cstatue:  { ch: "\u03a9", fg: "#f0f0e8", bg: "#5a5a58", passable: false, vary: 0 },
     pfountain:{ ch: "\u00a4", fg: "#9ad8ff", bg: "#2c4a66", passable: false, vary: 0 },
+    // The city wall's gate passages (the walls are the castle's stone, cwall).
+    cgate:    { ch: "\u03a0", fg: "#e8e0c8", bg: "#4a4a54", passable: true, vary: 6 },
     // Gardens in other lands (see GARDENS).
     sgarden:  { ch: ".", fg: "#e0c890", bg: "#6a5634", passable: true, vary: 8, alt: "," },
     dgarden:  { ch: "\"", fg: "#c8b060", bg: "#4a4024", passable: true, vary: 10, alt: "," },
@@ -80,17 +82,17 @@ var City = {
   setBiome: function (biome) { this.style = this.STYLE[biome] || "temperate"; this.pal = this.GARDENS[this.style]; return this.pal; },
 
   // Lays the city out over the core of the map. Returns null if something didn't fit (Town tries again).
-  build: function (cells, W, H, core, land) {
+  build: function (cells, W, H, core, land, exits) {
     var self = this, pal = this.pal || this.setBiome("plain");
     var R = function (a, b) { return ROT.RNG.getUniformInt(a, b); };
     var put = function (x, y, type) { cells[x + "," + y] = Tiles.make(type, x, y); };
     var fill = function (x0, y0, x1, y1, type) { for (var x = x0; x <= x1; x++) { for (var y = y0; y <= y1; y++) { put(x, y, type); } } };
 
     // The castle with a ring road round it; the square in front of its gate.
-    // Its size goes by the map's area, not its shape (a 566 x 198 map gave 125 x 59). On a wide map it
+    // Its size goes by the map's area, not its shape (a 453 x 453 map gives 106 x 59, never under 96 x 54). On a wide map it
     // stands at the top of the core; on a tall or square one the city rings it on every side, so it moves
     // down until the middle of the rings (the square) is near the middle of the map.
-    var side = Math.sqrt(W * H), cw = Math.round(side * 0.373), chh = Math.round(side * 0.177);
+    var side = Math.sqrt(W * H), cw = Math.max(96, Math.round(side * 0.235)), chh = Math.max(54, Math.round(side * 0.13));
     var y0 = Math.max(core.top + 6, Math.round((core.top + core.bottom) / 2 + 8 - chh - 13));
     var x0 = Math.floor(W / 2 - cw / 2), x1 = x0 + cw - 1, y1 = y0 + chh - 1;
     var cx = Math.floor((x0 + x1) / 2);
@@ -99,6 +101,39 @@ var City = {
     var avenueY = Math.floor((square.top + square.bottom) / 2), cy = avenueY;
     var zone = { left: x0 - 4, right: x1 + 4, top: y0 - 4, bottom: y1 + 3 };
     var inRect = function (x, y, r, m) { m = m || 0; return x >= r.left - m && x <= r.right + m && y >= r.top - m && y <= r.bottom + m; };
+
+    // The castle (src/game/Castle.js) goes up first, so the town can fit round its outline: what it
+    // claims is its walls, moat and drawbridges, and the roads out of the gate and postern. The rest of
+    // its rectangle goes back to open ground, a road runs all round the moat (cd 1-3 squares out) and
+    // the streets and houses come right up to that.
+    var snap = {};
+    for (var sx0 = x0; sx0 <= x1; sx0++) { for (var sy0 = y0; sy0 <= y1; sy0++) { snap[sx0 + "," + sy0] = cells[sx0 + "," + sy0]; } }
+    var castle = Castle.build(cells, x0, y0, x1, y1, { kind: "castle", grounds: false });
+    if (!castle) { City.why = 'castle'; return null; }
+    var cd = new Uint8Array(W * H).fill(9), cq = [];
+    var claim = function (x, y) { var i = y * W + x; if (cd[i]) { cd[i] = 0; cq.push(i); } };
+    for (var kx0 = x0; kx0 <= x1; kx0++) { for (var ky0 = y0; ky0 <= y1; ky0++) { if (cells[kx0 + "," + ky0].type !== "road") { claim(kx0, ky0); } } }
+    for (var gx0 = castle.gate[0] - 1; gx0 <= castle.gate[0] + 1; gx0++) { for (var gy0 = castle.gate[1]; gy0 <= y1; gy0++) { claim(gx0, gy0); } }
+    if (castle.postern) {
+      var pdir = castle.postern[0] > castle.posternIn[0] ? 1 : -1;
+      for (var px0 = castle.postern[0]; px0 >= x0 && px0 <= x1; px0 += pdir) { claim(px0, castle.postern[1]); }
+    }
+    for (var rk in snap) { var rp = rk.split(","); if (cd[+rp[1] * W + +rp[0]]) { cells[rk] = snap[rk]; } }
+    for (var ch = 0; ch < cq.length; ch++) {
+      var ci0 = cq[ch], cx0 = ci0 % W, cy0 = Math.floor(ci0 / W);
+      if (cd[ci0] >= 3) { continue; }
+      for (var ddx = -1; ddx <= 1; ddx++) {
+        for (var ddy = -1; ddy <= 1; ddy++) {
+          var nx0 = cx0 + ddx, ny0 = cy0 + ddy, ni0 = ny0 * W + nx0;
+          if (nx0 < 1 || ny0 < 1 || nx0 >= W - 1 || ny0 >= H - 1 || cd[ni0] <= cd[ci0] + 1) { continue; }
+          cd[ni0] = cd[ci0] + 1; cq.push(ni0);
+        }
+      }
+    }
+    var nearCastle = function (x, y) { return x >= 0 && y >= 0 && x < W && y < H && cd[y * W + x] <= 3; };
+    // The zone (the castle and its ring road) is now only as big as the outline needs.
+    zone = { left: Infinity, right: -Infinity, top: Infinity, bottom: y1 + 3 };
+    cq.forEach(function (i) { var x = i % W, y = Math.floor(i / W); zone.left = Math.min(zone.left, x); zone.right = Math.max(zone.right, x); zone.top = Math.min(zone.top, y); });
 
     // ---- Streets ----
     // Rings: concentric wobbly ellipses round the square (the same wobble for all, so the side
@@ -113,6 +148,18 @@ var City = {
     for (var r0 = 44; r0 <= outer; r0 += 46) { rings.push(r0); }
     if (rings.length < 3) { City.why = 'rings'; return null; }
     var Rout = rings[rings.length - 1];
+    // How far out a square is, as a share of the outline buildings stay inside (1 on the outline, the
+    // same wobble as the rings). Beyond the outline: a road all round inside the city wall, then the wall.
+    var ox = Rout + 12, oyy = Rout * q + 9;
+    var D = new Float32Array(W * H).fill(9);
+    for (var dyy = 0; dyy < H; dyy++) {
+      for (var dxx = 0; dxx < W; dxx++) {
+        var ux = (dxx - cx) / ox, uy = (dyy - cy) / oyy;
+        if (ux * ux + uy * uy > 2.5) { continue; }
+        D[dyy * W + dxx] = Math.sqrt(ux * ux + uy * uy) / wob(Math.atan2(dyy - cy, (dxx - cx) * q));
+      }
+    }
+    var IN = 1 + 2.6 / oyy; // the ring road inside the wall runs out to here
     var pr = new Uint8Array(W * H); // what's painted: 1 lane, 2 street, 3 avenue
     var TYPES = [null, "alley", "road", "avenue"];
     // The temple precinct (east of the castle) and the garrison compound (west of it) are set aside
@@ -121,7 +168,7 @@ var City = {
     var TR = { left: zone.right + 8, right: zone.right + 47, top: midY, bottom: midY + 21 };
     var GR = { left: zone.left - 47, right: zone.left - 8, top: midY, bottom: midY + 21 };
     if (GR.left < core.left + 4 || TR.right > core.right - 4) { City.why = 'precincts'; return null; }
-    var blocked = function (x, y) { return inRect(x, y, zone, 1) || inRect(x, y, square, 1) || inRect(x, y, TR, 3) || inRect(x, y, GR, 3); };
+    var blocked = function (x, y) { return nearCastle(x, y) || inRect(x, y, square, 1) || inRect(x, y, TR, 3) || inRect(x, y, GR, 3); };
     var dot = function (x, y, w, p) {
       var o = Math.floor((w - 1) / 2);
       for (var i = -o; i < w - o; i++) {
@@ -174,14 +221,41 @@ var City = {
     path([[square.left + 2, square.bottom], edge(Math.PI * 0.5 + 0.62)], 3, 3);
     path([[square.right - 2, square.bottom], edge(Math.PI * 0.5 - 0.62)], 3, 3);
     var after = 0; for (var ai = 0; ai < pr.length; ai++) { if (pr[ai] === 3) { after++; } }
+    // The main roads: an avenue from the square straight out through the wall towards each place
+    // where a road on the world map leaves the city's square (roads leaving close together share one).
+    var mains = [];
+    (exits || []).forEach(function (e) {
+      var a = Math.atan2(e.at[1] - cy, e.at[0] - cx);
+      var m = mains.filter(function (m0) { return Town._angle(m0.a, a) < 0.4; })[0];
+      if (m) { m.exits.push(e); m.a = Math.atan2(Math.sin(m.a) + Math.sin(a), Math.cos(m.a) + Math.cos(a)); }
+      else { mains.push({ a: a, exits: [e] }); }
+    });
+    var beyond = function (a, d) { // the first square along the line from the middle at angle a past share d
+      for (var t = 0; t < W + H; t += 0.5) {
+        var X = Math.round(cx + t * Math.cos(a)), Y = Math.round(cy + t * Math.sin(a));
+        if (X < 2 || Y < 2 || X > W - 3 || Y > H - 3 || D[Y * W + X] > d) { return [X, Y]; }
+      }
+      return null;
+    };
+    mains.forEach(function (m) { path([[cx, cy], beyond(m.a, IN + 9 / oyy)], 3, 3); });
+    // The ring road just inside the wall.
+    for (var ri = 0; ri < pr.length; ri++) {
+      if (D[ri] > 1 && D[ri] <= IN) { var rx = ri % W, ry = Math.floor(ri / W); if (rx > 0 && ry > 0 && rx < W - 1 && ry < H - 1 && !blocked(rx, ry) && pr[ri] < 2) { pr[ri] = 2; } }
+    }
     // Lanes from the castle's ring road out to the first ring on its north side.
-    path([[zone.left, y0 + 8], at(rings[0], Math.PI * 1.05)], 2, 2);
-    path([[zone.right, y0 + 8], at(rings[0], -Math.PI * 0.05)], 2, 2);
+    // (from the ring road's outer edge at the castle's widest part)
+    var laneY = Math.round((castle.wall[1] + castle.wall[3]) / 2) - 2, laneL = zone.left, laneR = zone.right;
+    while (laneL < cx && !nearCastle(laneL, laneY)) { laneL++; }
+    while (laneR > cx && !nearCastle(laneR, laneY)) { laneR--; }
+    path([[laneL - 1, laneY], at(rings[0], Math.PI * 1.05)], 2, 2);
+    path([[laneR + 1, laneY], at(rings[0], -Math.PI * 0.05)], 2, 2);
     [TR, GR].forEach(function (r) {
       for (var x = r.left - 3; x <= r.right + 3; x++) { for (var y = r.top - 3; y <= r.bottom + 3; y++) { if (!inRect(x, y, r)) { pr[y * W + x] = Math.max(pr[y * W + x], 2); } } }
     });
     for (var pi = 0; pi < pr.length; pi++) { if (pr[pi]) { var px = pi % W, py = Math.floor(pi / W); put(px, py, TYPES[pr[pi]]); } }
-    fill(zone.left, zone.top, zone.right, zone.bottom, "road");
+    // The road round the castle (the moat's edge to 3 squares out), and the way down to the square.
+    for (var zi = 0; zi < cd.length; zi++) { if (cd[zi] >= 1 && cd[zi] <= 3) { put(zi % W, Math.floor(zi / W), "road"); } }
+    fill(castle.gate[0] - 2, y1 + 1, castle.gate[0] + 2, square.top - 1, "road");
 
     // ---- Where buildings may stand: inside the city's outline, off the streets ----
     var ox = Rout + 12, oyy = Rout * q + 9;
@@ -189,7 +263,7 @@ var City = {
     var free = function (x, y) {
       if (x < core.left || x > core.right || y < core.top || y > core.bottom) { return false; }
       var i = y * W + x;
-      if (pr[i] || used[i] || inRect(x, y, zone) || inRect(x, y, square, 1) || inRect(x, y, TR) || inRect(x, y, GR)) { return false; }
+      if (pr[i] || used[i] || cd[i] <= 3 || inRect(x, y, zone) && y > y1 || inRect(x, y, square, 1) || inRect(x, y, TR) || inRect(x, y, GR)) { return false; }
       var dx = (x - cx) / ox, dy = (y - cy) / oyy;
       return dx * dx + dy * dy <= wob(Math.atan2(y - cy, (x - cx) * q)) * wob(Math.atan2(y - cy, (x - cx) * q));
     };
@@ -205,7 +279,7 @@ var City = {
       if (dx > 20 && dy > -10) { return "production"; }
       return "residential";
     };
-    var city = { square: square, castleRect: [x0, y0, x1, y1], buildings: [], yards: [], districts: {}, avenueY: avenueY, rings: rings, diagonals: after - before, pal: pal };
+    var city = { center: [cx, cy], square: square, castleRect: [x0, y0, x1, y1], castle: castle, buildings: [], yards: [], districts: {}, avenueY: avenueY, rings: rings, diagonals: after - before, pal: pal };
 
     // A building on a free rectangle with its door on the side that faces a street.
     var doorOn = function (xa, ya, xb, yb) {
@@ -278,7 +352,7 @@ var City = {
     // the rest of the plots stand along them, out among the fields (villas on the road out).
     if (city.plots.length < Estate.PLOTS) {
       var wEnd = Math.round(at(Rout, Math.PI)[0]), eEnd = Math.round(at(Rout, 0)[0]);
-      var land = function (x, y) { var c = cells[x + "," + y], i = y * W + x; return c && !pr[i] && !used[i] && c.type !== "marsh" && !inRect(x, y, core) || (c && !pr[i] && !used[i] && c.type !== "marsh" && !free(x, y) && Tiles[c.type] && Tiles[c.type].open); };
+      var land = function (x, y) { var c = cells[x + "," + y], i = y * W + x; return D[i] > IN + 6 / oyy && (c && !pr[i] && !used[i] && c.type !== "marsh" && !inRect(x, y, core) || (c && !pr[i] && !used[i] && c.type !== "marsh" && !free(x, y) && Tiles[c.type] && Tiles[c.type].open)); }; // (outside the city wall)
       for (var ax = 1; ax < W - 1; ax++) {
         if (ax >= wEnd && ax <= eEnd) { continue; }
         for (var ady = -1; ady <= 1; ady++) { var ai = (cy + ady) * W + ax; if (!pr[ai] && !used[ai]) { pr[ai] = 3; put(ax, cy + ady, "avenue"); } }
@@ -304,6 +378,9 @@ var City = {
       });
     }
     if (city.plots.length < 1) { City.why = 'plots'; return null; }
+
+    // ---- The city wall, its towers and gatehouses ----
+    if (!this._wall(cells, W, H, D, IN, pr, used, city, cx, cy, mains, put)) { return null; }
 
     // ---- Everything else: buildings packed along the street fronts ----
     var SIZES = {
@@ -345,7 +422,7 @@ var City = {
     // from the nearest street (the lanes go where the ground is free, so they bend and branch).
     var dist = new Int32Array(W * H).fill(-1), par = new Int32Array(W * H).fill(-1), bq = [];
     for (var y2 = core.top; y2 <= core.bottom; y2++) {
-      for (var x2 = core.left; x2 <= core.right; x2++) { if (street(x2, y2) && !inRect(x2, y2, zone)) { dist[y2 * W + x2] = 0; bq.push(y2 * W + x2); } }
+      for (var x2 = core.left; x2 <= core.right; x2++) { if (street(x2, y2) && !nearCastle(x2, y2)) { dist[y2 * W + x2] = 0; bq.push(y2 * W + x2); } }
     }
     for (var bh = 0; bh < bq.length; bh++) {
       var ci = bq[bh], cxx = ci % W, cyy = Math.floor(ci / W);
@@ -431,6 +508,162 @@ var City = {
     }
     if (city.buildings.length < 150) { City.why = 'few ' + city.buildings.length; return null; }
     return city;
+  },
+
+  // The city wall: two squares thick all round, just outside the ring road (D: how far out each square
+  // is, IN: where the ring road ends). Wherever a street runs out through it there's a gate: a passage
+  // (cgate) with a gatehouse either side (a guardroom, its door on the ring road). Square towers stand
+  // out from the wall between the gates. Sets city.gates ({ at, inside, out, name, angle, towers })
+  // and city.gateTowers (the guardrooms, as buildings). False if a gate has no room for its towers.
+  WALL_TOWERS: 46, // squares of wall between towers (about)
+  _wall: function (cells, W, H, D, IN, pr, used, city, cx, cy, mains, put) {
+    var band = new Uint8Array(W * H), i, x, y;
+    for (i = 0; i < W * H; i++) {
+      if (D[i] <= IN || D[i] > IN + 0.2) { continue; }
+      x = i % W; y = Math.floor(i / W);
+      var near = false;
+      for (var ddy = -2; ddy <= 2 && !near; ddy++) { for (var ddx = -2; ddx <= 2 && !near; ddx++) { var X = x + ddx, Y = y + ddy; if (X >= 0 && Y >= 0 && X < W && Y < H && D[Y * W + X] <= IN) { near = true; } } }
+      if (near) { band[i] = 1; }
+    }
+    for (i = 0; i < W * H; i++) { if (band[i] && (i % W === 0 || i % W === W - 1 || i < W || i >= W * (H - 1))) { City.why = 'wall off the map'; return false; } }
+    // The gates: wherever a street crosses the wall.
+    var gateAt = new Int32Array(W * H).fill(-1), groups = [];
+    for (i = 0; i < W * H; i++) {
+      if (!band[i] || !pr[i] || gateAt[i] >= 0) { continue; }
+      var g = [], st = [i]; gateAt[i] = groups.length;
+      while (st.length) {
+        var j = st.pop(); g.push(j);
+        for (var d = 0; d < 8; d++) {
+          var n = j + ROT.DIRS[8][d][1] * W + ROT.DIRS[8][d][0];
+          if (n >= 0 && n < W * H && band[n] && pr[n] && gateAt[n] < 0) { gateAt[n] = groups.length; st.push(n); }
+        }
+      }
+      groups.push(g);
+    }
+    for (i = 0; i < W * H; i++) { if (band[i] && gateAt[i] < 0) { put(i % W, Math.floor(i / W), "cwall"); } }
+    var self = this, NAMES = ["East", "South-east", "South", "South-west", "West", "North-west", "North", "North-east"];
+    city.gates = []; city.gateTowers = [];
+    var road = function (k) { return k >= 0 && k < W * H && pr[k] > 0 && !band[k]; };
+    groups.forEach(function (g) {
+      var mx = 0, my = 0;
+      g.forEach(function (k) { mx += k % W; my += Math.floor(k / W); put(k % W, Math.floor(k / W), "cgate"); });
+      mx /= g.length; my /= g.length;
+      var a = Math.atan2(my - cy, mx - cx), u = [Math.cos(a), Math.sin(a)], v = [-u[1], u[0]];
+      var mid = g.slice().sort(function (p, q) { return (Math.abs(p % W - mx) + Math.abs(Math.floor(p / W) - my)) - (Math.abs(q % W - mx) + Math.abs(Math.floor(q / W) - my)); })[0];
+      var walk = function (sign) { // along the road from the gate, inwards or out, to the first street square off the wall
+        for (var t = 0; t < 14; t += 0.5) {
+          var X = Math.round(mx + sign * u[0] * t), Y = Math.round(my + sign * u[1] * t), k = Y * W + X;
+          if (road(k) && (sign < 0 ? D[k] <= IN : D[k] > IN)) { return [X, Y]; }
+        }
+        return null;
+      };
+      var inside = walk(-1), out = walk(1);
+      if (!inside || !out) { return; }
+      var hp = 0;
+      g.forEach(function (k) { hp = Math.max(hp, Math.abs((k % W - mx) * v[0] + (Math.floor(k / W) - my) * v[1])); });
+      var gate = { at: [mid % W, Math.floor(mid / W)], inside: inside, out: out, angle: a, passage: g.map(function (k) { return [k % W, Math.floor(k / W)]; }),
+        name: NAMES[((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8] + " Gate", towers: [] };
+      // A guardroom either side of the passage: 5 x 5 outside, its inner face on the ring road.
+      [1, -1].forEach(function (s) {
+        for (var k2 = Math.ceil(hp) + 3; k2 <= Math.ceil(hp) + 10; k2++) {
+          for (var r = -1; r <= 6; r++) {
+            var bx = Math.round(mx + v[0] * s * k2 + u[0] * r) - 2, by = Math.round(my + v[1] * s * k2 + u[1] * r) - 2;
+            var b = self._guardroom(cells, W, H, D, IN, pr, used, gateAt, band, bx, by, u, put);
+            if (b) { b.gate = gate; gate.towers.push(b); city.gateTowers.push(b); return; }
+          }
+        }
+      });
+      city.gates.push(gate);
+    });
+    if (!city.gates.length) { City.why = 'no gate'; return false; }
+    // Every main road has its gate.
+    for (var mi = 0; mi < mains.length; mi++) {
+      var best = city.gates.slice().sort(function (p, q) { return Town._angle(p.angle, mains[mi].a) - Town._angle(q.angle, mains[mi].a); })[0];
+      if (Town._angle(best.angle, mains[mi].a) > 0.35) { City.why = 'main road without a gate'; return false; }
+      best.main = true;
+    }
+    // Towers along the wall between the gates: solid squares of stone standing out from it.
+    var rim = [];
+    for (i = 0; i < W * H; i++) { if (band[i] && gateAt[i] < 0) { rim.push(i); } }
+    var nT = Math.max(8, Math.round(rim.length / 2 / this.WALL_TOWERS));
+    city.wallTowers = 0;
+    for (var ti = 0; ti < nT; ti++) {
+      var ta = -Math.PI + (ti + 0.5) * 2 * Math.PI / nT;
+      if (city.gates.some(function (gg) { return Town._angle(gg.angle, ta) < 0.16; })) { continue; }
+      var hit = null;
+      for (var tt = 0; tt < W + H && !hit; tt += 0.5) {
+        var TX = Math.round(cx + tt * Math.cos(ta)), TY = Math.round(cy + tt * Math.sin(ta));
+        if (TX < 1 || TY < 1 || TX > W - 2 || TY > H - 2) { break; }
+        if (band[TY * W + TX] && D[TY * W + TX] > IN + 0.006) { hit = [TX + Math.round(Math.cos(ta)), TY + Math.round(Math.sin(ta))]; }
+      }
+      if (!hit) { continue; }
+      var okT = true;
+      for (x = hit[0] - 1; x <= hit[0] + 2 && okT; x++) { for (y = hit[1] - 1; y <= hit[1] + 2 && okT; y++) { var kk = y * W + x; if (x < 1 || y < 1 || x > W - 2 || y > H - 2 || D[kk] <= IN || pr[kk] || used[kk] || gateAt[kk] >= 0) { okT = false; } } }
+      if (!okT) { continue; }
+      for (x = hit[0] - 1; x <= hit[0] + 2; x++) { for (y = hit[1] - 1; y <= hit[1] + 2; y++) { put(x, y, "cwall"); used[y * W + x] = 1; } }
+      city.wallTowers++;
+    }
+    city.wallSquares = rim.length;
+    return true;
+  },
+  // A gatehouse guardroom with its top-left corner at (x0, y0): 5 x 5, stone walls, a floor of
+  // flagstones, its door on the side facing into the city, opening onto the ring road. Null if
+  // it doesn't fit there.
+  _guardroom: function (cells, W, H, D, IN, pr, used, gateAt, band, x0, y0, u, put) {
+    var x, y, k;
+    for (x = x0; x <= x0 + 4; x++) {
+      for (y = y0; y <= y0 + 4; y++) {
+        k = y * W + x;
+        if (x < 1 || y < 1 || x > W - 2 || y > H - 2 || D[k] <= IN || pr[k] || used[k] || gateAt[k] >= 0) { return null; }
+      }
+    }
+    // The door: on the side whose face looks most towards the middle, opening onto the ring road, or
+    // else onto the gate passage, or else through the inner half of the wall to the ring road (a
+    // doorway: a wall square that touches only the wall and the inside, so it lets nobody in).
+    var sides = [[0, -1], [0, 1], [-1, 0], [1, 0]].sort(function (a, b) { return (a[0] * u[0] + a[1] * u[1]) - (b[0] * u[0] + b[1] * u[1]); });
+    var door = null;
+    var inBox = function (k) { var X = k % W, Y = Math.floor(k / W); return X >= x0 && X <= x0 + 4 && Y >= y0 && Y <= y0 + 4; };
+    var doorway = function (k) {
+      if (!band[k] || gateAt[k] >= 0) { return false; }
+      var road = false;
+      for (var d = 0; d < 8; d++) {
+        var n = k + ROT.DIRS[8][d][1] * W + ROT.DIRS[8][d][0];
+        if (D[n] <= IN) { if (pr[n] > 0 && d % 2 === 0) { road = true; } } else if (!band[n] && !inBox(n)) { return false; }
+      }
+      return road;
+    };
+    var through = null;
+    [function (k) { return D[k] <= IN && pr[k] > 0; }, function (k) { return gateAt[k] >= 0; }, function (k) { if (doorway(k)) { through = k; return true; } return false; }].forEach(function (onto) {
+      sides.forEach(function (n) {
+        [2, 1, 3].forEach(function (o) {
+          if (door) { return; }
+          var dx = n[0] ? (n[0] > 0 ? x0 + 4 : x0) : x0 + o, dy = n[1] ? (n[1] > 0 ? y0 + 4 : y0) : y0 + o;
+          var ox = dx + n[0], oy = dy + n[1];
+          if (ox >= 0 && oy >= 0 && ox < W && oy < H && onto(oy * W + ox)) { door = [dx, dy]; }
+        });
+      });
+    });
+    if (!door) { return null; }
+    var b = { left: x0 + 1, right: x0 + 3, top: y0 + 1, bottom: y0 + 3, inside: [], doors: [door], kind: "gatehouse", name: "Gatehouse", district: "garrison" };
+    for (x = x0; x <= x0 + 4; x++) {
+      for (y = y0; y <= y0 + 4; y++) {
+        var edge = x === x0 || y === y0 || x === x0 + 4 || y === y0 + 4;
+        put(x, y, edge ? "cwall" : "tfloor");
+        used[y * W + x] = 1;
+        if (!edge) { b.inside.push([x, y]); }
+      }
+    }
+    put(door[0], door[1], "bdoor");
+    if (through !== null) { put(through % W, Math.floor(through / W), "cgate"); b.doorway = [through % W, Math.floor(through / W)]; }
+    b.area = b.inside.length;
+    return b;
+  },
+  // The gate a main road leaves the city by (the one facing the way the road goes).
+  gateFor: function (city, exit) {
+    var a = Math.atan2(exit.at[1] - city.center[1], exit.at[0] - city.center[0]);
+    var gs = city.gates.filter(function (g) { return g.main; });
+    if (!gs.length) { gs = city.gates; }
+    return gs.slice().sort(function (p, q) { return Town._angle(p.angle, a) - Town._angle(q.angle, a); })[0] || null;
   },
 
   // Reserve up to n plots: a rectangle of free ground along a street, in the residential district,

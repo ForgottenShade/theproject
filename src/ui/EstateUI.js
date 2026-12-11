@@ -230,7 +230,7 @@ var EstateUI = {
       if (err) { box.appendChild(self._el("div", "fline fwarn", err)); return; }
       var sel = self._el("select", "fsel"), first = self._el("option", "", "Send it to trade with…"); first.value = "";
       sel.appendChild(first);
-      var towns = Economy.towns.filter(function (x) { return x !== t && Economy.route(t, x); });
+      var towns = Economy.towns.filter(function (x) { return x !== t && x.store !== false && Economy.route(t, x); });
       towns.sort(function (x, y) { return Economy.routeLength(t, x) - Economy.routeLength(t, y); });
       towns.forEach(function (x, i) {
         var bg = E.bestGood(t, x), days = E.tripDays(o, t, x);
@@ -268,10 +268,11 @@ var EstateUI = {
     Economy.GOODS.forEach(function (g) { grid.appendChild(self._el("span", "fk", Items.get(g).name)); });
     var lo = {}, hi = {};
     Economy.GOODS.forEach(function (g) {
-      Economy.towns.forEach(function (x) { var p = Economy.buyPrice(x, g); if (lo[g] === undefined || p < lo[g]) { lo[g] = p; } if (hi[g] === undefined || p > hi[g]) { hi[g] = p; } });
+      Economy.towns.forEach(function (x) { if (x.store === false) { return; } var p = Economy.buyPrice(x, g); if (lo[g] === undefined || p < lo[g]) { lo[g] = p; } if (hi[g] === undefined || p > hi[g]) { hi[g] = p; } });
     });
     Economy.towns.forEach(function (x) {
-      grid.appendChild(self._el("span", "fv" + (x === t ? " here" : ""), (x.capital ? "Ω " : "⌂ ") + x.name + (Estate.homeIn(x) ? " (home)" : "")));
+      if (x.store === false) { return; } // (hamlets with only an inn have no market)
+      grid.appendChild(self._el("span", "fv" + (x === t ? " here" : ""), (x.capital ? "Ω " : x.small ? (x.small === "crossroads" ? "╬ " : "∩ ") : "⌂ ") + x.name + (Estate.homeIn(x) ? " (home)" : "")));
       Economy.GOODS.forEach(function (g) {
         var p = Economy.buyPrice(x, g), s = Economy.sellPrice(x, g);
         grid.appendChild(self._el("span", "fv" + (p === lo[g] ? " cheap" : p === hi[g] ? " dear" : ""), p + " / " + s + " · " + Math.floor(x.stock[g])));

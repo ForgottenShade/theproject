@@ -5,6 +5,7 @@ window.addEventListener("load", function () {
   Game.init();
   InventoryUI.init();
   Menu.init();
+  WorldSetup.init(); // the new game setup screen
   Dialogue.init();
   FleetUI.init();
   EstateUI.init();
@@ -14,6 +15,7 @@ window.addEventListener("load", function () {
   window.addEventListener("keydown", function (e) {
     if (Keys.capturing()) { return; }
     if (Menu.isOpen()) {
+      if (e.key === "Escape" && WorldSetup.isOpen()) { WorldSetup.close(); return; } // back from the new game setup
       if (e.key === "Escape" && Game.running) { Menu.close(); }
       return;
     }

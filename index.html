@@ -82,11 +82,13 @@
       <div id="menu-tabs" hidden><button id="tab-game" class="tab active">Game</button><button id="tab-options" class="tab">Options</button></div>
       <div id="menu-options" hidden>
         <label class="opt"><input type="checkbox" id="opt-dev"> Dev mode</label>
+        <button id="opt-devroom" class="opt-btn" hidden title="A room with every item, a test dummy and an arena. X brings you back.">Dev test room</button>
+        <label class="opt" id="opt-step-row" hidden>Time per turn <select id="opt-step"><option value="0">Normal</option><option value="1">1 minute</option><option value="10">10 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option><option value="180">3 hours</option><option value="360">6 hours</option><option value="1440">1 day</option></select></label>
         <p class="opt-note">Perfect vision, infinite HP and gold, no hunger or fatigue. Townsfolk get an orange dialogue line to set their opinion of you to -100, 0 or 100, and anyone will join you for free.</p>
       </div>
       <div id="menu-main">
       <button id="menu-resume" hidden>Resume</button>
-      <button id="menu-new">Enter the world</button>
+      <button id="menu-new">New game</button>
       <button id="menu-controls">Controls</button>
       <div id="menu-help" hidden></div>
       <button id="menu-quit">Quit</button>
@@ -105,6 +107,7 @@
   <script src="src/systems/Clock.js"></script>
   <script src="src/game/Shops.js"></script>
   <script src="src/game/Tiles.js"></script>
+  <script src="src/game/WorldSetup.js"></script>
   <script src="src/game/Biomes.js"></script>
   <script src="src/game/Tectonics.js"></script>
   <script src="src/game/Overworld.js"></script>
@@ -136,6 +139,12 @@
   <script src="src/systems/Save.js"></script>
   <script src="src/ui/EstateUI.js"></script>
   <script src="src/ui/MapUI.js"></script>
+  <script src="src/game/DevRoom.js"></script>
+  <script src="src/game/Homes.js"></script>
+  <script src="src/systems/Crime.js"></script>
+  <script src="src/systems/Watch.js"></script>
+  <script src="src/game/Jail.js"></script>
+  <script src="src/ui/Interact.js"></script>
   <script src="src/game/Game.js"></script>
   <script src="src/ui/Keys.js"></script>
   <script src="src/main.js"></script>

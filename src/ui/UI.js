@@ -48,6 +48,8 @@ var UI = {
       this._weatherChip(),
       this._chip(this._where())
     );
+    var wanted = typeof Crime !== "undefined" && Crime.hudText(); // your bounty in this kingdom (src/systems/Crime.js)
+    if (wanted) { me.append(this._chip(wanted, "danger")); }
     if (Game.level && Game.level.social) {
       var pb = this._chip((Game.showPeople ? "Hide" : "Show") + " people (P)", "button" + (Game.showPeople ? " on" : ""));
       pb.addEventListener("click", function () { Game.showPeople = !Game.showPeople; UI.hud(); });
@@ -107,6 +109,8 @@ var UI = {
   _where: function () {
     var l = Game.level;
     if (!l) { return ""; }
+    if (l.devRoom) { return "Dev test room \u00b7 X goes back"; }
+    if (l.name === "jail" || l.name === "den") { return l.townName; }
     if (l.name === "town") {
       var t = l.poi;
       return t && t.stock ? l.townName + " \u00b7 pop. " + Economy.popText(t) + " \u00b7 " + Economy.goodsText(t) : l.townName;
@@ -145,12 +149,44 @@ var UI = {
       who.textContent = f.leader + " \u00b7 treasury " + Math.floor(f.treasury) + "g (taxes ~" + Math.round(f.taxRate || 0) + "g/day) \u00b7 " + f.soldiers + " soldiers" +
         (f.unpaid ? " (" + f.unpaid + " fired)" : "") + " \u00b7 castle " + Math.round(f.castle) + "%";
       box.append(h, who);
-      f.towns.forEach(function (t) {
-        var row = document.createElement("div");
-        row.className = "faction-town";
-        row.textContent = (t.capital ? "\u03a9 " : "\u2302 ") + t.name + " \u2014 " + Economy.popText(t) + " \u2014 " + Economy.goodsText(t) +
-          " \u2014 " + Math.round(t.income) + "g/day" + (t.hungry ? " \u2014 hungry!" : "");
-        box.appendChild(row);
+      // A people shared with other factions (a kingdom that broke up), or a realm of vassal lords.
+      if (f.culture) {
+        var kin = f.culture.factions.filter(function (o) { return o !== f.index; }).map(function (o) { return Economy.faction(o).name; });
+        var cu = document.createElement("div");
+        cu.className = "faction-meta";
+        cu.textContent = "The " + f.culture.name + " people" + (kin.length ? ", like the " + kin.join(" and the ") : ", under " + f.fiefs.length + " lords");
+        box.appendChild(cu);
+      }
+      // A kingdom split between lords lists its places fief by fief.
+      var groups = f.fiefs && f.fiefs.length ? f.fiefs.map(function (fi) { return { fief: fi, towns: fi.towns }; }) : [{ fief: null, towns: f.towns }];
+      groups.forEach(function (g) {
+        if (g.fief) {
+          var fh = document.createElement("div");
+          fh.className = "fief-name";
+          fh.style.color = g.fief.color;
+          var near = Object.keys(g.fief.borders).map(function (o) {
+            var b = g.fief.borders[o];
+            return Economy.fief(+o).name + (b.length ? " (" + Math.round(100 * b.river / b.length) + "% river)" : "");
+          });
+          fh.textContent = "\u2691 " + g.fief.name + " \u2014 " + g.fief.lord + (near.length ? " \u2014 borders " + near.join(", ") : "");
+          box.appendChild(fh);
+        }
+        g.towns.forEach(function (t) {
+          if (t.small) { return; }
+          var row = document.createElement("div");
+          row.className = "faction-town";
+          row.textContent = (t.capital ? "\u03a9 " : "\u2302 ") + t.name + " \u2014 " + Economy.popText(t) + " \u2014 " + Economy.goodsText(t) +
+            " \u2014 " + Math.round(t.income) + "g/day" + (t.hungry ? " \u2014 hungry!" : "");
+          box.appendChild(row);
+        });
+        // Hamlets and crossroads inns on one line.
+        var small = g.towns.filter(function (t) { return t.small; });
+        if (small.length) {
+          var sr = document.createElement("div");
+          sr.className = "faction-town faction-small";
+          sr.textContent = small.map(function (t) { return (t.small === "crossroads" ? "\u256c " : "\u2229 ") + t.name + (t.goods.length ? " (" + Economy.goodsText(t) + ")" : ""); }).join(" \u00b7 ");
+          box.appendChild(sr);
+        }
       });
       el.appendChild(box);
     });
@@ -234,7 +270,7 @@ var UI = {
 
   // True while the main menu, a chest or a shop window is open (the inventory alone doesn't block walking).
   isBlocking: function () {
-    return Menu.isOpen() || InventoryUI.chest !== null || InventoryUI.shop !== null || Dialogue.isOpen() || (typeof FleetUI !== "undefined" && FleetUI.isOpen()) || (typeof EstateUI !== "undefined" && EstateUI.isOpen());
+    return Menu.isOpen() || (typeof Interact !== "undefined" && Interact.isOpen()) || InventoryUI.chest !== null || InventoryUI.shop !== null || Dialogue.isOpen() || (typeof FleetUI !== "undefined" && FleetUI.isOpen()) || (typeof EstateUI !== "undefined" && EstateUI.isOpen());
   },
 
   banner: function (title, sub) {
@@ -252,17 +288,36 @@ var UI = {
 var Dev = {
   on: false,
   GOLD: 999, // a full stack, refilled every turn
+  // Time per turn (Options, dev mode only): every turn takes exactly this many minutes, whatever you do,
+  // so weather systems, seasons and the like can be watched moving. 0 = normal times.
+  step: 0,
 
   set: function (on) {
     this.on = !!on;
     var box = document.getElementById("opt-dev");
     if (box) { box.checked = this.on; }
+    var row = document.getElementById("opt-step-row");
+    if (row) { row.hidden = !this.on; }
+    var room = document.getElementById("opt-devroom");
+    if (room) { room.hidden = !this.on; }
     if (Game.running) {
       UI.log(this.on ? "Dev mode on: perfect vision, infinite HP and gold, no hunger or fatigue." : "Dev mode off.", "warn");
       this.tick();
       InventoryUI.refresh();
       Game.render();
     }
+  },
+
+  setStep: function (m) {
+    this.step = Math.max(0, Math.round(+m || 0));
+    var sel = document.getElementById("opt-step");
+    if (sel) { sel.value = String(this.step); }
+    try { localStorage.setItem("theproject.devStep", String(this.step)); } catch (e) { /* no storage */ }
+  },
+
+  // How long this turn takes: `minutes` normally, the fixed time per turn when it's set.
+  turnMinutes: function (minutes) {
+    return this.on && this.step > 0 && isFinite(minutes) ? this.step : minutes;
   },
 
   // Every redraw while it's on: topped up.
@@ -295,7 +350,7 @@ var Menu = {
   init: function () {
     this.el = document.getElementById("menu");
     var self = this;
-    document.getElementById("menu-new").addEventListener("click", function () { self.newWorld(); });
+    document.getElementById("menu-new").addEventListener("click", function () { WorldSetup.open(); }); // the setup screen first (src/game/WorldSetup.js)
     document.getElementById("menu-resume").addEventListener("click", function () { self.close(); });
     document.getElementById("menu-controls").addEventListener("click", function () {
       var c = document.getElementById("menu-help");
@@ -307,6 +362,15 @@ var Menu = {
     document.getElementById("tab-game").addEventListener("click", function () { self.tab("game"); });
     document.getElementById("tab-options").addEventListener("click", function () { self.tab("options"); });
     document.getElementById("opt-dev").addEventListener("change", function (e) { Dev.set(e.target.checked); });
+    var roomBtn = document.getElementById("opt-devroom");
+    if (roomBtn) { roomBtn.addEventListener("click", function () { DevRoom.enter(); }); } // src/game/DevRoom.js
+    var stepSel = document.getElementById("opt-step");
+    if (stepSel) {
+      var keep = 0;
+      try { keep = +localStorage.getItem("theproject.devStep") || 0; } catch (e) { /* no storage */ }
+      Dev.setStep(keep);
+      stepSel.addEventListener("change", function (e) { Dev.setStep(e.target.value); });
+    }
     this.open();
   },
 
@@ -321,7 +385,8 @@ var Menu = {
     document.getElementById("menu-resume").hidden = !Game.running;
     document.getElementById("menu-tabs").hidden = !Game.running;
     document.getElementById("menu-title").textContent = Game.running ? "Paused" : "The Project";
-    document.getElementById("menu-new").textContent = Game.running ? "New world" : "Enter the world";
+    document.getElementById("menu-new").textContent = "New game";
+    if (typeof WorldSetup !== "undefined" && WorldSetup.el) { WorldSetup.el.hidden = true; }
     document.getElementById("opt-dev").checked = Dev.on;
     document.getElementById("menu-help").hidden = true;
     this.el.classList.remove("keys-open");

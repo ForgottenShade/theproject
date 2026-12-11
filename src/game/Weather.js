@@ -84,6 +84,7 @@ var Weather = {
     if (!ow) { return false; }
     if (this._ow === ow && this.U) { return true; }
     this._ow = ow;
+    this._set = WorldSetup.get(ow.setup ? ow : { setup: WorldSetup.DEFAULTS }); // old saves: the usual world
     var G = this.G, W = ow.width, H = ow.height, GW = Math.ceil(W / G), GH = Math.ceil(H / G), N = GW * GH;
     this.GW = GW; this.GH = GH;
     var land = new Float32Array(N), elev = new Float32Array(N), dust = new Float32Array(N), T = ow.tect;
@@ -172,7 +173,7 @@ var Weather = {
       for (var gx = 0; gx < GW; gx++) {
         var i = gy * GW + gx, L = landS[i];
         P[i] = 0.7 * belt + 2.2 * (1 - L) * sub - 1.8 * hs * (this.landM[i] - 0.4) * mon;
-        T[i] = base + amp * hs * 0.5 * (0.45 + 0.75 * this.landT[i]) - 7 * elev[i];
+        T[i] = base + amp * hs * 0.5 * (0.45 + 0.75 * this.landT[i]) - 7 * elev[i] + this._set.temp * WorldSetup.TEMP_C;
       }
     }
     // Wind from the pressure.
@@ -224,7 +225,10 @@ var Weather = {
       R[k] = land[k] < 0.5 ? 0 : Math.min(1, up[k] * Math.min(0.9, loss[k]) / 0.08);
     }
   },
-  _evap: function (t) { return Math.max(0.15, Math.min(1, 0.25 + t / 32)); },
+  _evap: function (t) { return Math.max(0.15, Math.min(1, 0.25 + t / 32)) * (1 + this._set.rain * WorldSetup.RAIN_EVAP); },
+  _set: { temp: 0, sea: 0, rain: 0 }, // the world's setup (src/game/WorldSetup.js), from ensure()
+  // Weather systems alive at once: more in a wet world, fewer in a dry one.
+  target: function () { return Math.round(this.TARGET * (1 + this._set.rain * WorldSetup.RAIN_SYSTEMS)); },
   _bil: function (A, x, y) {
     var GW = this.GW, x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
     var x1 = Math.min(GW - 1, x0 + 1), y1 = Math.min(this.GH - 1, y0 + 1);
@@ -262,7 +266,7 @@ var Weather = {
     }
     this.systems = keep;
     // New ones.
-    for (var n = 0; n < 3 && this.systems.length < this.TARGET; n++) {
+    for (var n = 0; n < 3 && this.systems.length < this.target(); n++) {
       if (this.rand() < 0.5) { this._spawn(); }
     }
     if (!quiet) { this._fields(hour); }
@@ -358,9 +362,18 @@ var Weather = {
     var u = this.U[g] + this.GU[g], v = this.V[g] + this.GV[g], kn = Math.hypot(u, v);
     return {
       kind: this.KINDS[this.K[g]], i: this.I[g], u: u, v: v, kn: kn, dir: this.dirOf(u, v),
-      t: Math.round(this.T[g] + this._diurnal(Math.floor(Clock.minutes / 60))), snow: this.snow ? this.snow[g] : 0, cloud: Math.min(1, this.C[g]), g: g
+      t: Math.round(this.T[g] + this._diurnal(Math.floor(Clock.minutes / 60))), snow: this.snow ? this.snow[g] * this.snowShare(wx, wy) : 0, cloud: Math.min(1, this.C[g]), g: g
     };
   },
+  // Snow lies deep only on icy land (glaciers, snowy peaks): everywhere else (tundra, fells, taiga...) only
+  // this share of the snow in the air settles, so those lands keep their own look.
+  ICY: { glacier: 1, snowpeak: 1 },
+  SNOW_SHARE: 0.35,
+  icy: function (wx, wy) {
+    var ow = Game.overworld, c = ow && ow.cells && ow.cells[wx + "," + wy];
+    return !!(c && this.ICY[c.type]);
+  },
+  snowShare: function (wx, wy) { return this.icy(wx, wy) ? 1 : this.SNOW_SHARE; },
   // Index into ROT.DIRS[8] (0 = north, 2 = east...) of the way the wind blows towards.
   dirOf: function (u, v) {
     var a = Math.atan2(u, -v);
@@ -521,10 +534,10 @@ var WeatherFX = {
           if (Weather.K[gi] === 3) { v.storms.push([(gx * G + G / 2 - cam[0]) * cw, (gy * G + G / 2 - cam[1]) * ch, G * cw, Weather.I[gi]]); }
         }
       }
-      // Far zooms: the clouds. Closer in: the same clouds, faint, so you can tell which squares have weather,
-      // with what's falling drawn on top.
+      // Far zooms: the clouds. Closer in: every square where something is falling gets a clear wash and
+      // streaks in the colour of what falls (dry squares stay clear), with the falling itself drawn on top.
       if (tiny) { this._clouds(sx, cam, VW, VH, w, h, 1); v.animate = v.storms.length > 0; }
-      else { this._clouds(sx, cam, VW, VH, w, h, this.FAINT); v.animate = any; }
+      else { this._wet(sx, cam, VW, VH, w, h); v.animate = any; }
     } else {
       var q = level.ground ? level.ground.worldPos : level.worldPos, wx = q ? Weather.at(q[0], q[1]) : null;
       v.here = wx;
@@ -603,7 +616,46 @@ var WeatherFX = {
     add(y0 * GW + x0, (1 - fx) * (1 - fy)); add(y0 * GW + x1, fx * (1 - fy)); add(y1 * GW + x0, (1 - fx) * fy); add(y1 * GW + x1, fx * fy);
     return r;
   },
-  FAINT: 0.3, // how strongly the clouds show on the closer zooms of the world map
+  // ---- Where it's raining (closer zooms of the world map) ----
+  // Wash colour and alpha, and the streak / flake colour and alpha, for rain, storm, snow and dust.
+  WET: {
+    2: [[50, 105, 205, 0.34], [170, 205, 255, 0.75]],
+    3: [[30, 30, 80, 0.5], [205, 210, 255, 0.8]],
+    4: [[235, 242, 255, 0.36], [255, 255, 255, 0.95]],
+    5: [[200, 145, 70, 0.42], [240, 200, 140, 0.75]]
+  },
+  WET_PX: 3, // pixels a world square in the picture
+  // One picture of the whole world (WET_PX pixels a world square), made again only when the weather changes.
+  _wetPic: function () {
+    var ow = Game.overworld, K = Weather.K, I = Weather.I, n = K.length, hsh = 0;
+    for (var i = 0; i < n; i++) { if (K[i] >= 2) { hsh = (Math.imul(hsh, 31) + i * 8 + K[i] + Math.round(I[i] * 4) * 16) | 0; } }
+    var key = ow.width + "x" + ow.height + "|" + hsh;
+    if (this._wetKey === key && this._wetCv) { return this._wetCv; }
+    this._wetKey = key;
+    var P = this.WET_PX, G = Weather.G, GW = Weather.GW, W = ow.width * P, H = ow.height * P;
+    var cv = this._wetCv || (this._wetCv = document.createElement("canvas"));
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    var cx = cv.getContext("2d"), img = cx.createImageData(W, H), px = img.data, GP = G * P;
+    for (var y = 0; y < H; y++) {
+      var gy = Math.min(Weather.GH - 1, Math.floor(y / GP));
+      for (var x = 0; x < W; x++) {
+        var g = gy * GW + Math.min(GW - 1, Math.floor(x / GP)), k = K[g];
+        if (k < 2) { continue; }
+        var d = this.WET[k], sc = 0.75 + 0.25 * Math.min(1, I[g]), c = d[0];
+        // Rain and storms: slanting streaks; snow: flakes; dust: streaks along the wind (sideways).
+        var mark = k === 4 ? ((x % 6 === 1 && y % 6 === 1) || (x % 6 === 4 && y % 6 === 4)) : k === 5 ? (y % 5 === 0 && (x + y * 3) % 9 < 6) : ((x + Math.floor(y / 2)) % 6 === 0);
+        if (mark) { c = d[1]; }
+        var o = (y * W + x) * 4;
+        px[o] = c[0]; px[o + 1] = c[1]; px[o + 2] = c[2]; px[o + 3] = Math.round(c[3] * sc * 255);
+      }
+    }
+    cx.putImageData(img, 0, 0);
+    return cv;
+  },
+  _wet: function (sx, cam, VW, VH, w, h) {
+    var cv = this._wetPic(), P = this.WET_PX;
+    sx.push(function (c) { c.imageSmoothingEnabled = true; c.imageSmoothingQuality = "low"; c.drawImage(cv, cam[0] * P, cam[1] * P, VW * P, VH * P, 0, 0, w, h); });
+  },
   _clouds: function (sx, cam, VW, VH, w, h, alpha) {
     var cv = this._cloudPic();
     sx.push(function (c) { c.globalAlpha *= alpha; c.imageSmoothingEnabled = true; c.imageSmoothingQuality = "low"; c.drawImage(cv, cam[0] / 2, cam[1] / 2, VW / 2, VH / 2, 0, 0, w, h); c.globalAlpha /= alpha; });
@@ -774,6 +826,8 @@ var WeatherFX = {
 
   // ---- Snow on the ground (settlement maps only, drawn by Game.render) ----
 
+  SNOW_MAX: 0.5, // most snow drawn on a wild map off the ice
+  SNOW_TOWN: 0.3, // and in a town, fortress or other settlement map
   // How snowy this level's ground is (0-1); 0 on the world map, indoors and underground.
   snowAt: function (level) {
     if (!this.on || !level || level === Game.overworld || !level.outdoor || (level.fog && !level.ground)) { return 0; }
@@ -781,6 +835,8 @@ var WeatherFX = {
     if (!q || !Weather.ensure()) { return 0; }
     var w = Weather.at(q[0], q[1]);
     var s = Math.max(0, Math.min(1, (w.snow - 0.5) / 18));
+    // Off the ice it never whites the ground out; in a town less still, so streets and walls stay easy to read.
+    if (!Weather.icy(q[0], q[1])) { s = Math.min(s, level.wilds ? this.SNOW_MAX : this.SNOW_TOWN); }
     return Math.round(s * 10) / 10;
   },
   // Which cells take snow (not water), with a patchy weight per cell (0-255). Kept per level.

@@ -3,6 +3,7 @@ body { display: flex; flex-direction: column; align-items: center; gap: 6px; pad
 /* The map view takes all the room left between the status bar and the message log; Game.fit() sizes the canvas to it. */
 #game { flex: 1 1 auto; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; }
 canvas { max-width: 100%; max-height: 100%; display: block; cursor: crosshair; }
+canvas[hidden] { display: none; } /* (else the weather overlay never hides: display: block beats the hidden attribute) */
 #hud, #message, #help { flex: 0 0 auto; }
 #message { min-height: 4.4em; color: #ff0; text-align: center; padding: 0 12px; font-size: 13px; line-height: 1.1em; }
 #message .msg.hit { color: #7fe07f; }
@@ -18,6 +19,12 @@ canvas { max-width: 100%; max-height: 100%; display: block; cursor: crosshair; }
 .chip { padding: 1px 6px; border: 1px solid #333; border-radius: 3px; background: #111; color: #ddd; }
 .chip.status { color: #7fd0ff; border-color: #2a5a7a; }
 .chip.danger { color: #fff; background: #b01010; border-color: #ff4040; }
+/* Right-click menu on the map (src/ui/Interact.js) and stolen goods (src/systems/Crime.js) */
+#actmenu { position: fixed; z-index: 30; min-width: 200px; max-width: 340px; padding-bottom: 6px; }
+#actmenu header { padding: 5px 10px; font-weight: bold; color: #ffe0a0; border-bottom: 1px solid #3a3020; margin-bottom: 4px; }
+#actmenu button.choice { display: block; width: calc(100% - 12px); margin: 2px 6px; text-align: left; }
+.slot.stolen { box-shadow: inset 0 0 0 2px #b03030; }
+.tt-stolen { color: #ff7060; font-weight: bold; }
 .bar { position: relative; display: inline-block; width: 110px; height: 18px; background: #2a1010; border: 1px solid #444; border-radius: 3px; overflow: hidden; }
 .bar .fill { position: absolute; left: 0; top: 0; bottom: 0; }
 .bar .bar-text { position: relative; display: block; text-align: center; line-height: 18px; color: #fff; text-shadow: 0 0 3px #000; }
@@ -113,6 +120,8 @@ button { font: inherit; cursor: pointer; }
 .faction-name { font-weight: bold; font-size: 13px; }
 .faction-meta { color: #c8b48a; margin-bottom: 2px; }
 .faction-town { color: #ccc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fief-name { font-size: 12px; margin: 3px 0 1px; }
+.faction-small { white-space: normal; color: #aaa; }
 .faction-news { color: #ffa020; white-space: pre-line; border-top: 1px solid #333; padding-top: 4px; }
 
 /* The people panel (P in a town) */
@@ -127,6 +136,7 @@ button { font: inherit; cursor: pointer; }
 #dialogue { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 30; width: min(620px, 92vw);
   background: #14100c; border: 1px solid #6a5233; border-radius: 6px; padding: 12px 14px; box-shadow: 0 8px 30px rgba(0,0,0,0.7); }
 #dialogue[hidden] { display: none; }
+#dialogue { max-height: 90vh; overflow-y: auto; }
 .dlg-title { color: #ffe0a0; font-weight: bold; font-size: 15px; margin-bottom: 6px; }
 .dlg-text { color: #fff; font-size: 14px; margin-bottom: 6px; line-height: 1.35; white-space: pre-line; }
 .dlg-info { color: #9a8a6a; font-size: 12px; margin-bottom: 8px; }
@@ -231,3 +241,20 @@ body.panning, body.panning canvas { cursor: grabbing; }
 
 /* Colours-only far zoom: a ring round the player (Game._mark). */
 #player-mark { position: fixed; width: 14px; height: 14px; margin: -9px 0 0 -9px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 2px #000, 0 0 8px #fff; pointer-events: none; z-index: 4; }
+
+/* New game setup (src/game/WorldSetup.js) */
+#menu-setup { width: 380px; display: flex; flex-direction: column; gap: 10px; text-align: left; }
+#menu-setup[hidden] { display: none; }
+#menu-setup .setup-title { margin: 0; text-align: center; color: #ffe14a; font-size: 20px; }
+#menu-setup .setup-note { margin: 0 0 4px; text-align: center; font-size: 13px; color: #a89878; }
+#menu-setup .setup-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; color: #f0e0c0; font-size: 15px; }
+#menu-setup .setup-word { color: #ffd24a; font-size: 14px; text-align: right; }
+#menu-setup input[type=range] { grid-column: 1 / 3; width: 100%; accent-color: #d8a040; }
+#menu-setup .setup-hint { margin: 2px 0; min-height: 34px; font-size: 12px; color: #b8a888; }
+#menu-setup .setup-buttons { display: flex; gap: 8px; justify-content: center; }
+#menu-setup .setup-buttons button { flex: 1; padding: 9px; background: #1c1810; color: #f0e0c0; border: 1px solid #6a5233; border-radius: 6px; font-size: 15px; }
+#menu-setup .setup-buttons button:hover, #menu-setup .setup-buttons button:focus { background: #3a2c1c; border-color: #ffd24a; outline: none; }
+#menu-setup #setup-start { border-color: #b08a3a; color: #ffe14a; }
+/* Dev mode: the dev test room button (Options tab, src/game/DevRoom.js) */
+#menu-options .opt-btn { color: #ff9a3a; border-color: #8a4a10; }
+#menu-options .opt-btn[hidden] { display: none; }

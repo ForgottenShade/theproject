@@ -15,6 +15,8 @@ var Shops = {
       ["scale_mail", 1], ["breastplate", 1], ["half_plate", 1], ["ring_mail", 1], ["chainmail", 1],
       ["splint_armor", 1], ["plate_armor", 1], ["wooden_shield", 1], ["iron_shield", 1]
     ],
+    // The fence (under a capital, src/game/Jail.js): tools of the trade. Buys anything, stolen or not.
+    fence: [["lockpick", 3, 12], ["lockpick", 10, 35], ["dagger", 1], ["rope", 1], ["leather_armor", 1], ["shortbow", 1], ["arrows", 20, 2], ["potion_heal", 1]],
     // The steward (capitals): only the four trade goods, at the city's market price (src/systems/Estate.js).
     steward: [],
     // The general store: provisions, adventuring gear, ammunition and potions.
@@ -140,6 +142,8 @@ var Shops = {
   // In a market (general store, caravan), trade goods sell at the local market price.
   offer: function (stack, shop) {
     if (stack.id === "gold" || stack.id === "ananas") { return 0; }
+    if (shop && shop.kind === "fence") { return Math.floor(Items.price(stack.id) * stack.qty / 3); } // a third, no questions
+    if (stack.stolen) { return 0; } // honest traders won't touch it
     if (shop && shop.market && Economy.isGood(stack.id)) { return Economy.marketSellPrice(shop.market, stack.id) * stack.qty; }
     if (shop && shop.kind === "caravan") { return 0; }
     return Math.floor(Items.price(stack.id) * stack.qty / 2);
@@ -158,7 +162,8 @@ var Shops = {
     var item = Items.get(stack.id);
     if (stack.id === "ananas") { UI.show("You're not selling the ananas!"); return false; }
     if (stack.id === "gold") { return false; }
-    if (shop.market && Economy.isGood(stack.id)) {
+    if (stack.stolen && shop.kind !== "fence") { UI.show(((shop.keeper && shop.keeper.name) || "The trader") + " looks the " + item.name.toLowerCase() + " over and hands it back. \u201cThat's stolen. Try a fence.\u201d"); return false; }
+    if (shop.market && Economy.isGood(stack.id) && shop.kind !== "fence") {
       var r = Economy.playerSell(shop.market, stack.id, stack.qty);
       if (r.error) { UI.show(r.error); return false; }
       stack.qty -= r.qty;

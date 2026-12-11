@@ -69,7 +69,10 @@ var Floors = {
     };
     plans.forEach(function (p) {
       if (p.kind === "tower") {
-        ring(p.rect, function (x, y, edge) { put(1, x, y, edge ? "merlon" : "rampart"); });
+        if (p.ring) { // a round tower: its own ring of battlements
+          p.ring.forEach(function (c) { put(1, c[0], c[1], "merlon"); });
+          p.inside.forEach(function (c) { put(1, c[0], c[1], "rampart"); });
+        } else { ring(p.rect, function (x, y, edge) { put(1, x, y, edge ? "merlon" : "rampart"); }); }
         put(1, p.stairs[0], p.stairs[1], "dstairs");
       } else if (p.kind === "room") {
         var floors = p.floors || 1;

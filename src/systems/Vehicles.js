@@ -606,6 +606,7 @@ var Vehicles = {
   markPorts: function (level) {
     var self = this;
     level.towns.forEach(function (t) {
+      if (t.small) { t.port = null; return; } // (hamlets and crossroads inns have no harbour)
       var best = null, bd = Infinity, kind = null;
       var R = 3 * (Overworld.SCALE || 4);
       for (var dx = -R; dx <= R; dx++) {

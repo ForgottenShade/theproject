@@ -47,7 +47,7 @@ var MapUI = {
       e.preventDefault();
       if (!Game.running || !Game.level || UI.isBlocking()) { return; }
       var pos = Game.screenToMap(Game.display.eventToPosition(e));
-      if (pos) { self.showInfo(pos, e.clientX, e.clientY); }
+      if (pos) { Interact.open(pos, e.clientX, e.clientY); } // what you can do there, or what it is (src/ui/Interact.js)
     });
     canvas.addEventListener("mousemove", function () { self.afterRender(); });
     canvas.addEventListener("mouseleave", function () { self.label.hidden = true; });
@@ -72,7 +72,7 @@ var MapUI = {
     return poi;
   },
   kindText: function (poi) {
-    if (poi.kind === "town") { return poi.capital ? "capital" : "town"; }
+    if (poi.kind === "town") { return Economy.placeWord(poi); }
     if (poi.kind === "landmark") { return Landmarks.TYPES[poi.type].name.toLowerCase(); }
     if (poi.kind === "site") { return poi.type === "monument" ? "monument" : Sites.TYPES[poi.type].name.toLowerCase(); }
     return "dungeon";
@@ -255,7 +255,10 @@ var MapUI = {
       var mins = cell.road ? L.roadMinutes : cell.minutes || (Tiles[cell.type] && Tiles[cell.type].minutes) || L.minutesPerTurn;
       if (cell.passable) { rows.push({ text: "A step here takes about " + mins + " minutes on foot.", cls: "dim" }); }
       else { rows.push({ text: Tiles[cell.type] && Tiles[cell.type].peak ? "Too steep to climb." : "You can't walk here.", cls: "dim" }); }
-      if (L.owner && L.owner[k] !== undefined && Economy.factions.length) { rows.push({ text: "Belongs to the " + Economy.faction(L.owner[k]).name + ".", cls: "dim" }); }
+      if (L.owner && L.owner[k] !== undefined && Economy.factions.length) {
+        var fief = Economy.fief(L.fief && L.fief[k]);
+        rows.push({ text: "Belongs to the " + (fief ? fief.name + " (" + fief.lord + "), in the " : "") + Economy.faction(L.owner[k]).name + ".", cls: "dim" });
+      }
       var dist = Math.max(Math.abs(x - Game.player.getX()), Math.abs(y - Game.player.getY()));
       if (dist) { rows.push({ text: dist + " squares from you (" + Sites.direction({ pos: [Game.player.getX(), Game.player.getY()] }, { pos: [x, y] }) + ").", cls: "dim" }); }
       if (!title) { title = land || "The wilds"; }
@@ -276,9 +279,12 @@ var MapUI = {
   placeInfo: function (poi) {
     var rows = [], f = poi.faction !== undefined && Economy.factions.length ? Economy.faction(poi.faction) : null;
     if (poi.kind === "town") {
-      rows.push((poi.capital ? "Capital of the " : "A town of the ") + (f ? f.name : "realm") + ". Population " + Economy.popText(poi) + ".");
-      rows.push("Makes " + Economy.goodsText(poi) + ". Income about " + Math.round(poi.income || 0) + " gold a day." + (poi.hungry ? " Short of grain!" : ""));
+      rows.push((poi.capital ? "Capital of the " : "A " + Economy.placeWord(poi) + " of the ") + (f ? f.name : "realm") + ". Population " + Economy.popText(poi) + ".");
+      if (poi.small) { rows.push(poi.small === "crossroads" ? "An inn where the roads meet, and a few houses." : "A few houses round an inn."); }
+      rows.push((poi.goods && poi.goods.length ? "Makes " + Economy.goodsText(poi) + ". " : "Makes nothing to trade. ") + "Income about " + Math.round(poi.income || 0) + " gold a day." + (poi.hungry ? " Short of grain!" : ""));
       if (poi.capital && f) { rows.push(f.leader + " rules from the castle. " + f.soldiers + " soldiers, treasury " + Math.floor(f.treasury) + " gold."); }
+      var fief = Economy.fief(poi.fief);
+      if (fief) { rows.push(fief.seat === poi && !fief.crown ? "Seat of the " + fief.name + ": " + fief.lord + " holds it from the crown." : "In the " + fief.name + " (" + fief.lord + ")."); }
       if (poi.port) { rows.push("A " + poi.port.kind + " port with a shipyard."); }
       rows.push("The land: " + ((Biomes.name(poi.biome) || "grassland").toLowerCase()) + (poi.shore ? ", on the shore of " + (poi.shore.kind === "lake" ? "a lake" : "the sea") : "") + ".");
       if (typeof Estate !== "undefined" && Estate.homeIn(poi)) { var eh = Estate.homeIn(poi); rows.push({ text: "Your home is here" + (eh.business ? ", and " + eh.business.name : "") + ".", cls: "you" }); }
@@ -348,7 +354,9 @@ var MapUI = {
     stairsDown: "Stairs down", wall: "Wall", corridor: "Passage", wood: "Wooden floor", stone: "Stone floor", door: "Door", triver: "River", tstream: "Stream",
     bridge: "Bridge", deepwater: "Deep water", quay: "Quay", pier: "Pier", noticeboard: "Hiring board", stabledesk: "Stables desk", yarddesk: "Shipyard desk",
     yew: "Yew tree", garden: "Garden", yard: "Yard", pfence: "Fence", pgate: "Gate", lot: "Building lot", lotstake: "Surveyor's stake", hbed: "Bed",
-    stewarddesk: "Steward's desk", ledgerdesk: "Ledger desk", workbench: "Workbench", furnace: "Forge" },
+    stewarddesk: "Steward's desk", ledgerdesk: "Ledger desk", workbench: "Workbench", furnace: "Forge",
+    chair: "Chair", wardrobe: "Wardrobe", cupboard: "Cupboard", dresser: "Dresser", barrel: "Barrel", rug: "Rug", plant: "Potted plant",
+    cdoor: "Cell door", pbunk: "Prison bunk", jailstairs: "Stairs down to the cells", jailup: "Stairs up", trapdoor: "Trapdoor" },
   tileName: function (cell) {
     if (!cell) { return null; }
     return this.TILE_NAMES[cell.type] || Biomes.name(cell.type) || (cell.type.charAt(0).toUpperCase() + cell.type.slice(1));

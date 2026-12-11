@@ -17,7 +17,8 @@ var Dialogue = {
         var b = self.el.querySelectorAll("button.choice")[n - 1];
         if (b && !b.disabled) { e.preventDefault(); e.stopImmediatePropagation(); b.click(); }
       } else if (e.key === "Escape") {
-        e.preventDefault(); e.stopImmediatePropagation(); self.close();
+        e.preventDefault(); e.stopImmediatePropagation();
+        if (!self.forced) { self.close(); } // (an arrest: you have to answer)
       }
     }, true);
   },
@@ -48,6 +49,7 @@ var Dialogue = {
     if (!this.el) { return; }
     this.el.hidden = true;
     this.who = null;
+    this.forced = false;
     if (Game.running) { Game.render(); }
   },
 

@@ -542,6 +542,7 @@ var Wilds = {
         if (c && !ow.memory[k]) { ow.memory[k] = { ch: c.ch, fg: c.fg, bg: c.bg }; }
       }
     }
+    if (typeof Game !== "undefined" && Game.lookChanged) { Game.lookChanged(ow); }
   },
 
   // E on the world map, on a square with no town or dungeon: down to the ground there.

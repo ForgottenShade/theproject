@@ -64,6 +64,7 @@ var Items = {
     { id: "torch",         name: "Torch",                glyph: "~", color: "#ffa030", category: "Tool",      rarity: "common",   maxStack: 10,  qty: [1, 3], desc: "Pitch-soaked rags on a stick." },
     { id: "rope",          name: "Coil of Rope",         glyph: "&", color: "#c8a46e", category: "Tool",      rarity: "common",   maxStack: 5,   desc: "Fifty feet of hemp rope." },
     { id: "lockpick",      name: "Lockpick",             glyph: "-", color: "#b0b0b8", category: "Tool",      rarity: "uncommon", maxStack: 20,  qty: [1, 4], desc: "Thin, bendy, and not entirely legal." },
+    { id: "house_key",     name: "Key",                  glyph: "-", color: "#e0c060", category: "Tool",      rarity: "common",   maxStack: 1,   desc: "Opens one lock: a front door, an inner door, a chest. The tag says which." },
     { id: "iron_key",      name: "Iron Key",             glyph: "-", color: "#9a9a9a", category: "Tool",      rarity: "uncommon", maxStack: 5,   desc: "It must open something down here." },
     { id: "bandage",       name: "Bandage",              glyph: "~", color: "#f0f0e0", category: "Tool",      rarity: "common",   maxStack: 20,  qty: [1, 4], desc: "Clean linen strips." },
 
@@ -140,7 +141,7 @@ var Items = {
     potion_heal: 50, potion_mana: 50, antidote: 50, potion_str: 200, scroll_fire: 150, scroll_tele: 300, scroll_ident: 50,
     spellbook: 50, bread: 0.02, apple: 0.01, cheese: 0.1, dried_meat: 0.1, rations: 0.5, waterskin: 0.2, ale: 0.04,
     wine: 2, hot_meal: 0.3, gold: 1, silver_ring: 25, ruby: 100, emerald: 100, sapphire: 100, amulet: 1000,
-    torch: 0.01, rope: 1, lockpick: 5, iron_key: 1, bandage: 0.1, camp_kit: 3,
+    torch: 0.01, rope: 1, lockpick: 5, iron_key: 1, house_key: 0, bandage: 0.1, camp_kit: 3,
     grain: 4, stone: 6, metal: 20, luxury: 50, fodder: 0.3
   },
 
@@ -162,7 +163,7 @@ var Items = {
     boost.uncommon += 0.6 * d; boost.rare += 1.5 * d; boost.epic += 2.5 * d;
     var weights = {};
     this.list.forEach(function (item) {
-      if (item.category !== "Quest" && item.category !== "Trade" && item.category !== "Supply") { weights[item.id] = Items.RARITY[item.rarity].weight * boost[item.rarity]; }
+      if (item.category !== "Quest" && item.category !== "Trade" && item.category !== "Supply" && item.id !== "house_key") { weights[item.id] = Items.RARITY[item.rarity].weight * boost[item.rarity]; }
     });
     return this.get(ROT.RNG.getWeightedValue(weights));
   },
